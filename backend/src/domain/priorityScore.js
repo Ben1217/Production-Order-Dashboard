@@ -51,35 +51,62 @@ export function calculateDaysUntilDue(dueDateStr, referenceDate = new Date()) {
   return Math.round((dueUtcMs - refUtcMs) / MS_PER_DAY);
 }
 
+// ---------------------------------------------------------------------------
+// Scoring rules. Each factor is a small table or constant so it can be tuned
+// (or a factor added) without touching calculatePriorityDetails.
+// ---------------------------------------------------------------------------
+
+/** Overdue orders: 35 points, plus 2 per day late, up to 45. */
+export const OVERDUE_URGENCY = Object.freeze({ basePoints: 35, pointsPerDayLate: 2, maxPoints: 45 });
+
+/** Orders not yet due: the first step whose window contains the due date applies. */
+export const DUE_SOON_URGENCY_STEPS = Object.freeze([
+  Object.freeze({ withinDays: 0, points: 30 }),
+  Object.freeze({ withinDays: 1, points: 24 }),
+  Object.freeze({ withinDays: 3, points: 16 }),
+  Object.freeze({ withinDays: 7, points: 8 }),
+  Object.freeze({ withinDays: 14, points: 4 }),
+  Object.freeze({ withinDays: 30, points: 2 }),
+]);
+
+/**
+ * Batch size counts on a log scale: each 10x more units adds the same number of points, so
+ * 1 unit adds 0 and the largest quantity an order may have (scaleMaxQuantity) adds maxPoints.
+ */
+export const QUANTITY_FACTOR = Object.freeze({ maxPoints: 15, scaleMaxQuantity: 1_000_000 });
+
+export const STATUS_MODIFIERS = Object.freeze({ in_progress: 5, on_hold: -10 });
+
+/** Highest band first; a score belongs to the first band whose minimum it reaches. */
+export const PRIORITY_BANDS = Object.freeze([
+  Object.freeze({ band: 'critical', minScore: 80 }),
+  Object.freeze({ band: 'high', minScore: 60 }),
+  Object.freeze({ band: 'medium', minScore: 35 }),
+  Object.freeze({ band: 'low', minScore: 1 }),
+]);
+
 function getDueDateUrgencyBonus(daysUntilDue) {
   if (daysUntilDue < 0) {
-    const overdueDays = Math.abs(daysUntilDue);
-    return Math.min(45, 35 + overdueDays * 2);
+    const { basePoints, pointsPerDayLate, maxPoints } = OVERDUE_URGENCY;
+    return Math.min(maxPoints, basePoints + Math.abs(daysUntilDue) * pointsPerDayLate);
   }
-  if (daysUntilDue === 0) return 30;
-  if (daysUntilDue === 1) return 24;
-  if (daysUntilDue <= 3) return 16;
-  if (daysUntilDue <= 7) return 8;
-  return 0;
+  const step = DUE_SOON_URGENCY_STEPS.find(({ withinDays }) => daysUntilDue <= withinDays);
+  return step ? step.points : 0;
 }
 
 function getQuantityFactor(quantity) {
-  const safeQty = Math.max(1, Number(quantity) || 1);
-  return Math.min(10, Math.floor(Math.log10(safeQty) * 4));
+  const { maxPoints, scaleMaxQuantity } = QUANTITY_FACTOR;
+  const safeQty = Math.min(scaleMaxQuantity, Math.max(1, Number(quantity) || 1));
+  return Math.round((Math.log10(safeQty) / Math.log10(scaleMaxQuantity)) * maxPoints);
 }
 
 function getStatusModifier(status) {
-  if (status === 'in_progress') return 5;
-  if (status === 'on_hold') return -10;
-  return 0;
+  return STATUS_MODIFIERS[status] ?? 0;
 }
 
 export function getPriorityBand(score, status) {
   if (isTerminalStatus(status) || score <= 0) return 'none';
-  if (score >= 80) return 'critical';
-  if (score >= 60) return 'high';
-  if (score >= 35) return 'medium';
-  return 'low';
+  return PRIORITY_BANDS.find(({ minScore }) => score >= minScore)?.band ?? 'low';
 }
 
 /**

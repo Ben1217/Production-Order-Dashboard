@@ -81,6 +81,14 @@ describe('StatusFilter.vue', () => {
     expect(wrapper.get('[data-testid="status-option-on_hold"]').text()).toMatch(/1 order$/);
   });
 
+  it('formats large order counts with thousands separators, like the KPI cards', async () => {
+    mountFilter({ counts: { ...COUNTS, pending: 1667 } });
+
+    await openPanel();
+
+    expect(wrapper.get('[data-testid="status-option-pending"]').text()).toContain('1,667 orders');
+  });
+
   it('emits the selection with a status added or removed when its checkbox changes', async () => {
     mountFilter({ selected: ['on_hold'] });
     await openPanel();

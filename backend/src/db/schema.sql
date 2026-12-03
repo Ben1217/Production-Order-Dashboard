@@ -18,3 +18,12 @@ CREATE TABLE IF NOT EXISTS production_orders (
 CREATE INDEX IF NOT EXISTS idx_production_orders_status ON production_orders (status);
 CREATE INDEX IF NOT EXISTS idx_production_orders_due_date ON production_orders (due_date);
 CREATE INDEX IF NOT EXISTS idx_production_orders_priority ON production_orders (priority_tier);
+
+-- Accounts that can sign in. Only a bcrypt hash of each password is stored.
+CREATE TABLE IF NOT EXISTS users (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  username TEXT NOT NULL UNIQUE COLLATE NOCASE,
+  password_hash TEXT NOT NULL,
+  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+  updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+);

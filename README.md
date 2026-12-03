@@ -1,192 +1,604 @@
 # Production Order Dashboard
 
-A full-stack shop-floor **Production Order Dashboard** built with **Node.js + Express + SQLite (`node:sqlite`)** on the backend and **Vue 3 + Pinia + Vite** on the frontend. It features a clean layered architecture, explicit state-machine validation for manufacturing status transitions, deterministic dynamic priority scoring, and automated backend and frontend test suites.
+A shop-floor dashboard for scheduling and tracking production orders. Planners sign in, create orders, see them ranked by a rule-based priority score, filter, search and page through thousands of orders, and move each order through an enforced status lifecycle.
+
+- **Backend:** Node.js, Express 4, SQLite through the built-in `node:sqlite` module, Zod validation, JWT sign-in (`jose`, `bcryptjs`, `express-rate-limit`)
+- **Frontend:** Vue 3 (Composition API), Pinia, Vite
+- **Tests:** Vitest on both sides (Supertest for HTTP, `@vue/test-utils` for components)
+
+## Live deployment
+
+| | URL | Status |
+| --- | --- | --- |
+| Frontend (Vercel) | _not deployed yet_ | Deployment is prepared but has not been run. See [Deployment](#deployment). |
+| Backend API (Render) | _not deployed yet_ | `render.yaml` is ready. Health check: `<api-url>/api/health` |
+
+These rows will hold real URLs only after the deployed app has been signed into and tested end to end. The same setup has been rehearsed on one machine; see [Deployment rehearsal](#deployment-rehearsal).
 
 ---
 
-## Architecture Overview
+## For non-technical readers
 
-```text
-production-order-dashboard/
-├── README.md
-├── docs/
-│   └── ai-usage-log.md              # Structured AI collaboration & decision log
-├── backend/
-│   ├── package.json
-│   ├── .env.example
-│   ├── src/
-│   │   ├── app.js                   # Express app factory (testable without port binding)
-│   │   ├── server.js                # Process entrypoint, env loading, graceful shutdown
-│   │   ├── config/database.js       # node:sqlite connection & schema initialization
-│   │   ├── db/
-│   │   │   ├── schema.sql           # DDL for production_orders & indexes
-│   │   │   └── seed.js              # Idempotent realistic shop-floor seed data
-│   │   ├── domain/
-│   │   │   ├── statusTransitions.js # Manufacturing status state machine
-│   │   │   └── priorityScore.js     # Deterministic priority score & urgency calculation
-│   │   ├── validation/
-│   │   │   └── order.schemas.js     # Zod schemas for request body, params, and queries
-│   │   ├── repositories/
-│   │   │   └── orders.repository.js # Parameterized SQLite queries
-│   │   ├── services/
-│   │   │   └── orders.service.js    # Business logic, enrichment, sorting, summaries
-│   │   ├── controllers/
-│   │   │   └── orders.controller.js # HTTP request parsing & response formatting
-│   │   ├── routes/
-│   │   │   └── orders.routes.js     # REST route definitions
-│   │   └── middleware/
-│   │       └── errorHandler.js      # Custom errors, Zod normalization, 404/500 handler
-│   └── tests/
-│       ├── orders.service.test.js   # Domain & service unit tests
-│       └── orders.api.test.js       # HTTP integration tests with in-memory SQLite
-└── frontend/
-    ├── index.html
-    ├── vite.config.js
-    ├── package.json
-    ├── src/
-    │   ├── api/ordersApi.js         # Fetch client with structured error handling
-    │   ├── stores/orders.js         # Pinia store for orders, filters, & mutations
-    │   ├── constants/orderStatuses.js # Status labels, tones, and the "active" set
-    │   ├── components/
-    │   │   ├── OrderForm.vue        # Create production order form with validation
-    │   │   ├── OrderTable.vue       # Sortable, scannable order table
-    │   │   ├── StatusBadge.vue      # Accessible status pill indicator
-    │   │   ├── StatusFilter.vue     # Multi-select status filter dropdown with counts
-    │   │   └── StatusToggleButton.vue # State-machine-aware transition actions
-    │   ├── App.vue                  # Dashboard shell, KPI strip, filters
-    │   └── main.js                  # Vue + Pinia bootstrap
-    └── tests/
-        ├── OrderTable.spec.js       # Component tests (Vitest + @vue/test-utils)
-        ├── StatusFilter.spec.js     # Status filter dropdown behaviour & accessibility
-        ├── ordersStore.spec.js      # Pinia store filters & stale-response handling
-        └── ordersApi.spec.js        # API client query-string building
-```
+SuDu AI's goal is to automate around 80% of routine operations so people can spend their time on the exceptions. This dashboard takes over one routine job today: deciding what to work on next. Instead of a planner re-sorting a spreadsheet every morning, each open order gets a priority score worked out from how urgent it was marked, how close (or past) its due date is, how large it is and whether work has already started. The list re-ranks itself every time it loads, so the most pressing job is always at the top. Status changes follow fixed rules, so a finished order can never reappear as waiting, and every entry is checked before it is saved. The score is a transparent set of rules, not a trained AI model: anyone can open "How is the priority score calculated?" and see exactly why an order ranks where it does, and planners keep the final say. The same data and rules are the groundwork for the next steps: flagging orders likely to miss their date, proposing a schedule for each workstation, and later tuning the score with the plant's own history.
 
 ---
 
-## Prerequisites
+## Quick start
 
-- **Node.js `>= 22.5.0`** (tested on Node `v24.14.0`, using built-in `node:sqlite`)
-- **npm `>= 10`**
+### Prerequisites
 
-No external database server is required—SQLite runs embedded and initializes automatically from `backend/src/db/schema.sql`.
+- **Node.js 22.13 or newer.** The backend uses the built-in `node:sqlite` module, which runs without a flag from 22.13. Tested on Node 24.14.0.
+- **npm 10 or newer.**
 
----
+No database server is needed. The SQLite file is created at `backend/data/production-orders.db` on first start, and `backend/src/db/schema.sql` is applied automatically.
 
-## Quick Start
-
-### 1. Backend Setup
+### 1. Start the API
 
 ```bash
-cd production-order-dashboard/backend
-cp .env.example .env
+cd backend
+cp .env.example .env        # PowerShell: Copy-Item .env.example .env
 npm install
-npm run seed
 npm run dev
 ```
 
-The API server runs by default at `http://localhost:3001`.
+The API listens on `http://localhost:3001`. On startup it:
 
-### 2. Frontend Setup
+- adds 9 sample orders when the database is empty (`SEED_ON_EMPTY=false` turns this off), and
+- creates the sign-in account named by `AUTH_USERNAME` / `AUTH_PASSWORD`, or updates its password if it changed.
+
+It refuses to start, listing every problem, when the configuration is invalid (for example a missing or short `JWT_SECRET`). The values in `.env.example` work for local use; for anything shared, replace `JWT_SECRET` and `AUTH_PASSWORD` (see [Configuration](#configuration)).
+
+### 2. Start the dashboard
 
 In a second terminal:
 
 ```bash
-cd production-order-dashboard/frontend
+cd frontend
 npm install
 npm run dev
 ```
 
-The Vite dev server runs at `http://localhost:5173` and proxies `/api/*` requests to `http://localhost:3001`.
+Open `http://localhost:5173`. The Vite dev server forwards `/api/*` to port 3001, so no frontend configuration is needed locally.
+
+### 3. Sign in (local demo account)
+
+| Username | Password |
+| --- | --- |
+| `planner` | the `AUTH_PASSWORD` in `backend/.env` (`change-me-local-demo` if you copied `.env.example` unchanged) |
+
+This is a local example only. The API refuses any `JWT_SECRET` or `AUTH_PASSWORD` containing `change-me` when `NODE_ENV=production`, so the example values can't end up in a deployment. Credentials for a deployed copy are chosen in Render's dashboard when deploying and are never stored in this repository.
+
+### Try it with thousands of orders
+
+Stop the API, then replace every order with 5,000 generated ones and start it again:
+
+```bash
+cd backend
+npm run seed:bulk
+npm run dev
+```
+
+For a different count (1 to 100,000): `npm run seed -- --reset --bulk=20000`. Seeding never touches the sign-in account.
 
 ---
 
-## Domain Rules
+## Configuration
 
-### Status Lifecycle (`statusTransitions.js`)
+### Backend (`backend/.env`, or the host's environment)
 
-Production orders follow an enforced manufacturing state machine:
+All settings are read and checked in one place, `backend/src/config/env.js`. Variables already set in the environment take precedence over `.env`.
 
-| Current Status | Allowed Transitions | Primary Toggle Action |
+| Variable | Required | Default | Purpose |
+| --- | --- | --- | --- |
+| `JWT_SECRET` | **yes** | — | Secret that signs login tokens (HS256). At least 32 characters. Generate one with `node -e "console.log(require('crypto').randomBytes(48).toString('base64url'))"`. |
+| `AUTH_USERNAME` | with `AUTH_PASSWORD` | — | Sign-in account created at startup. 3–64 letters, digits, `.`, `_`, `-` or `@`. |
+| `AUTH_PASSWORD` | with `AUTH_USERNAME` | — | Its password: 8+ characters, at most 72 bytes (bcrypt's limit). Stored only as a bcrypt hash; changing it and restarting updates the hash. |
+| `JWT_TTL_MINUTES` | no | `480` (8 h) | How long a sign-in lasts, 5–1440 minutes. |
+| `CORS_ORIGIN` | no | `http://localhost:5173` | Browser origins allowed to call the API, comma-separated (e.g. `https://your-app.vercel.app`). |
+| `TRUST_PROXY` | no | `false` | Number of reverse proxies in front of the API (e.g. `1` on Render). Used to find each client's IP for the sign-in rate limit. |
+| `PORT` | no | `3001` | API port. If you change it, also change the proxy target in `frontend/vite.config.js`. |
+| `NODE_ENV` | no | `development` | `production` refuses example (`change-me`) values; `test` silences the server error log. |
+| `DB_PATH` | no | `./data/production-orders.db` | SQLite file, relative to `backend/`. `:memory:` gives a throwaway database. |
+| `SEED_ON_EMPTY` | no | `true` | Add sample orders on startup when there are none. |
+
+If neither `AUTH_USERNAME` nor `AUTH_PASSWORD` is set and no account exists yet, the API starts but warns that nobody can sign in.
+
+### Frontend (`frontend/.env.local`, or Vercel's environment settings)
+
+| Variable | Default | Purpose |
 | --- | --- | --- |
-| `pending` | `in_progress`, `on_hold`, `cancelled` | **Start** (`in_progress`) |
-| `in_progress` | `on_hold`, `completed`, `cancelled` | **Complete** (`completed`) / **Hold** (`on_hold`) |
-| `on_hold` | `in_progress`, `cancelled` | **Resume** (`in_progress`) |
-| `completed` | *(none — terminal)* | Disabled |
-| `cancelled` | *(none — terminal)* | Disabled |
+| `VITE_API_BASE_URL` | `/api` | The API's URL **including** `/api`, e.g. `https://production-order-api.onrender.com/api`. Leave unset locally (the dev proxy handles it). It is built into the public JavaScript, so it must never hold a secret. |
 
-Invalid transitions return `409 Conflict` with error code `INVALID_STATUS_TRANSITION`.
+## Scripts
 
-### Priority Score (`priorityScore.js`)
+| Backend (`cd backend`) | What it does |
+| --- | --- |
+| `npm run dev` | Start the API and restart it when files change |
+| `npm start` | Start the API |
+| `npm run seed` | Add the sample orders, only if there are none |
+| `npm run seed:reset` | Replace all orders with the sample orders |
+| `npm run seed:bulk` | Replace all orders with 5,000 generated orders |
+| `npm test` | Run all backend tests |
+| `npm run test:coverage` | Run the tests with a coverage report |
 
-Active orders receive a computed score from **1 to 100** (terminal orders `completed` and `cancelled` score **0**):
-
-- **Priority Tier Base Weight**: `low` (+10), `normal` (+25), `high` (+45), `urgent` (+65)
-- **Due Date Urgency**:
-  - Overdue: `+35` plus `+2` per overdue day (capped at `+45`)
-  - Due today: `+30`
-  - Due in 1 day: `+24`
-  - Due in 2–3 days: `+16`
-  - Due in 4–7 days: `+8`
-- **Batch Volume Factor**: `min(10, floor(log10(max(1, quantity)) * 4))`
-- **Execution State Modifier**: `in_progress` (+5 continuity bonus), `on_hold` (-10 deprioritization)
-
-Resulting score bands: `critical` (80–100), `high` (60–79), `medium` (35–59), `low` (1–34), `none` (0 / terminal).
+| Frontend (`cd frontend`) | What it does |
+| --- | --- |
+| `npm run dev` | Start the dev server on port 5173 |
+| `npm run build` | Build the production bundle into `dist/` |
+| `npm run preview` | Serve the production build locally |
+| `npm test` | Run all frontend tests |
+| `npm run test:coverage` | Run the tests with a coverage report |
 
 ---
 
-## REST API Reference
+## Technical choices
 
-Base URL: `/api`
+| Choice | Why |
+| --- | --- |
+| **SQLite via `node:sqlite`** | A real SQL database with transactions, constraints and indexes, but no server to install: reviewers run two `npm install`s and nothing else. Built into Node 22.13+, so there is no native module to compile. Trade-offs: one writer at a time and a local file, which is why [Scalability](#scalability-considerations) plans a move to PostgreSQL for multi-instance use. |
+| **Express 4** | Small, well understood, and enough for a JSON API: routing, middleware and one error handler. |
+| **Zod** | One schema per request shape gives both validation and clear, field-level messages (`details[].path`) that the form shows beside each field. Schemas are strict, so unknown fields are rejected instead of silently ignored. |
+| **`jose`** | Standards-based JWT signing and verification with no dependencies. Verification pins the algorithm (HS256) and checks issuer, audience, expiry and required claims. |
+| **`bcryptjs`** | bcrypt password hashing (cost 12) in plain JavaScript, so it installs on any host without build tools. |
+| **`express-rate-limit`** | Limits failed sign-in attempts per client IP to slow password guessing. |
+| **Vue 3 + Pinia** | As requested. One Pinia store owns order state and another owns the session; components stay presentational and easy to test. |
+| **Vite + Vitest** | Fast dev server with an API proxy, and a test runner that shares the same config. |
+| **No UI library** | A handful of small accessible components keeps the built app at about 45 KB of gzipped JavaScript and 4 KB of CSS, and avoids fighting a library's markup for ARIA. |
+
+---
+
+## Architecture overview
+
+### Backend: a layered request flow
+
+```text
+HTTP request
+  → app.js                               CORS, JSON body limit, routes
+  → middleware/requireAuth.js            every /api/orders route: verify the Bearer token, else 401
+  → routes/*.routes.js                   map URLs to controller methods (login is rate-limited)
+  → controllers/*.controller.js          validate params, query and body with Zod; shape the response
+  → services/*.service.js                business rules: transitions, scoring, sorting, paging, KPIs, sign-in
+  → repositories/*.repository.js         parameterised SQL, nothing else
+  → SQLite (node:sqlite)
+
+Any thrown error → middleware/errorHandler.js → { "error": { "code", "message", "details" } }
+```
+
+- **Configuration is read once** (`config/env.js`) and passed in. `createApp({ db, authService, nowFn, corsOrigins, trustProxy })` never reads environment variables, so tests build the app around an in-memory database, a fixed clock and a test signing key.
+- **Domain modules** (`domain/statusTransitions.js`, `domain/priorityScore.js`, `domain/pagination.js`) are pure functions with no HTTP or database imports.
+- **Only repositories touch SQL.** Switching databases means replacing those modules.
+
+### Frontend
+
+- **`api/httpClient.js`** is the only code that calls `fetch`. It adds `Authorization: Bearer <token>`, turns every failure into an `ApiError` with a message the UI can show, and reports any 401 so the session can end.
+- **`stores/auth.js`** holds the session (token, username, expiry), signs in and out, signs the user out by itself when the token expires, and restores the session after a page reload.
+- **`stores/orders.js`** owns filters, the current page, loading and error state, and every order action. It debounces search by 300 ms, ignores responses to superseded requests, and is reset whenever the session changes, so nothing from one session shows in the next.
+- **Components:** `App.vue` (shows the sign-in form or the dashboard), `LoginForm`, `OrderForm`, `OrderTable`, `PriorityScoreHelp`, `StatusFilter`, `StatusToggleButton`, `StatusBadge`, `PaginationControls`.
+
+The UI works without a mouse and with a screen reader: labelled fields with errors beside them and focus moved to the first problem, alerts and status messages in live regions, `aria-sort` on sortable columns, priority levels written out as words (not colour alone), confirmation before cancelling or deleting, and colours that meet WCAG AA contrast. On phones the summary cards sit two per row and the table scrolls sideways inside its card.
+
+### Project layout
+
+```text
+├── README.md
+├── render.yaml                          # Render Blueprint for the API
+├── docs/ai-usage-log.md                 # How AI assistance was used, with the prompts
+├── backend/
+│   ├── .env.example
+│   ├── src/
+│   │   ├── app.js                       # Express app factory (testable without a port)
+│   │   ├── server.js                    # Entry point: config, seed, sign-in account, shutdown
+│   │   ├── config/env.js                # Reads and validates every environment variable
+│   │   ├── config/database.js           # node:sqlite connection, pragmas, schema
+│   │   ├── db/schema.sql                # Tables, CHECK constraints, indexes
+│   │   ├── db/seed.js                   # Sample and bulk seed data, CLI flags
+│   │   ├── domain/                      # statusTransitions, priorityScore, pagination
+│   │   ├── validation/                  # Zod schemas: order.schemas, auth.schemas
+│   │   ├── repositories/                # orders, users
+│   │   ├── services/                    # orders (rules), auth (bcrypt + JWT)
+│   │   ├── controllers/                 # orders, auth
+│   │   ├── routes/                      # orders, auth (rate-limited login)
+│   │   └── middleware/                  # requireAuth, errorHandler, asyncHandler
+│   └── tests/                           # unit, service and HTTP tests; helpers/testApp.js
+└── frontend/
+    ├── .env.example
+    ├── vite.config.js                   # Dev proxy and test/coverage settings
+    ├── src/
+    │   ├── App.vue, main.js
+    │   ├── api/                         # httpClient, ordersApi, authApi
+    │   ├── stores/                      # orders, auth
+    │   ├── components/                  # LoginForm, OrderForm, OrderTable, PriorityScoreHelp,
+    │   │                                # PaginationControls, StatusBadge, StatusFilter, StatusToggleButton
+    │   ├── constants/                   # orderStatuses, priorityTiers, priorityBands, orderFieldRules, pagination
+    │   └── utils/orderForm.js           # Form validation, payload building, server-error mapping
+    └── tests/                           # components, stores, API client, sign-in flow, form helpers
+```
+
+---
+
+## Authentication
+
+- **Sign-in:** `POST /api/auth/login` with `{ "username", "password" }` returns a signed token:
+
+  ```json
+  {
+    "token": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...",
+    "token_type": "Bearer",
+    "expires_at": "2026-12-03T21:16:34.000Z",
+    "user": { "username": "planner" }
+  }
+  ```
+
+- **Every order endpoint requires the token** as `Authorization: Bearer <token>`. `GET /api/health` stays public for uptime checks.
+- **Passwords** are stored only as bcrypt hashes (cost 12). An unknown username takes as long to reject as a wrong password, and both get the same message, so responses don't reveal which accounts exist. Usernames are matched without regard to case.
+- **Tokens** are HS256 JWTs signed with `JWT_SECRET`, carrying the user id (`sub`), issuer, audience, issue time and expiry. Verification accepts only HS256 and checks all of these. The user must also still exist, so deleting an account ends its sessions.
+- **Errors** say what to do next, with standard `WWW-Authenticate` headers: `AUTH_REQUIRED` (no token), `TOKEN_EXPIRED`, `INVALID_TOKEN` (tampered, wrong key, wrong audience, deleted user), `INVALID_CREDENTIALS`.
+- **Brute-force protection:** after 10 failed sign-ins from one IP within 15 minutes, further attempts get `429 TOO_MANY_LOGIN_ATTEMPTS` with a `Retry-After` header. Successful sign-ins don't count.
+- **In the browser:** the token is kept in `sessionStorage`, so a reload keeps you signed in and closing the tab signs you out. The password is never stored. The app signs you out when the token expires or the API rejects it, and tells you why on the sign-in form.
+- **Accounts:** one account is created from `AUTH_USERNAME` / `AUTH_PASSWORD` at startup. There is no self-registration and every signed-in user has the same permissions (see [Assumptions](#assumptions)).
+
+---
+
+## Priority score
+
+A **transparent, rule-based score**, not a trained machine-learning model. It lives in `backend/src/domain/priorityScore.js` as small tables of points that can be tuned, or extended with a new factor, without touching the calculation. The same rules are shown in the dashboard under "How is the priority score calculated?".
+
+**Score = tier + due date + quantity + status**, rounded and kept within 1–100 for open orders.
+
+| Factor | Points |
+| --- | --- |
+| **Tier** (chosen by the planner) | Low 10, Normal 25, High 45, Urgent 65 |
+| **Due date** | Overdue: 35 + 2 per day late, up to 45. Not yet due: today 30, tomorrow 24, within 3 days 16, within 7 days 8, within 14 days 4, within 30 days 2, later 0 |
+| **Quantity** | 0–15 on a log scale: `round(log10(quantity) / 6 × 15)`. Each tenfold increase adds the same 2.5 points (10 units 3, 100 units 5, 1,000 units 8, 50,000 units 12, 1,000,000 units 15) |
+| **Status** | In progress +5 (keep started work moving), On hold −10, otherwise 0 |
+
+**Levels** (`priority_band`): Critical 80–100, High 60–79, Medium 35–59, Low 1–34. Completed and cancelled orders score 0 with level None, so finished work never outranks open work.
+
+**Worked examples** (as of 2026-12-03):
+
+| Order | Calculation | Score |
+| --- | --- | --- |
+| Urgent, 1 day overdue, 120 units, in progress | 65 + 37 + 5 + 5 = 112, capped | **100 Critical** |
+| High, due today, 250 units, pending | 45 + 30 + 6 + 0 | **81 Critical** |
+| Normal, due in 7 days, 12 units, pending | 25 + 8 + 3 + 0 | **36 Medium** |
+| The same order once started | 25 + 8 + 3 + 5 | **41 Medium** |
+| Low, due in 60 days, 1 unit, on hold | 10 + 0 + 0 − 10 = 0, raised to the minimum | **1 Low** |
+
+**When it updates:** the score is never stored; it is computed on every read from the order's current data and today's date. It therefore changes immediately when quantity, due date, tier or status is edited, and an order climbs on its own as its due date approaches. Higher quantities and closer or overdue deadlines always give an equal or higher score (tested in `backend/tests/domain.test.js`).
+
+**Assumptions behind the weights:** the planner's tier is the strongest signal; lateness matters more than size; size grows the score slowly, because a large batch is not ten times more urgent than a small one; and started work gets a small boost so half-finished orders don't stall. The weights are a reasoned default to tune with the planners who use the board.
+
+---
+
+## REST API
+
+Base URL: `/api`. All bodies are JSON. Every `/api/orders` endpoint requires `Authorization: Bearer <token>`.
 
 | Method | Endpoint | Description |
 | --- | --- | --- |
-| `GET` | `/api/health` | Health check (`{ status: "ok" }`) |
-| `GET` | `/api/orders` | List enriched orders + summary KPIs (`status`, `priority_tier`, `workstation`, `search`, `sortBy`, `sortDir`) |
-| `GET` | `/api/orders/:id` | Fetch single enriched order |
-| `POST` | `/api/orders` | Create a new production order (starts in `pending`) |
-| `PATCH` | `/api/orders/:id` | Update editable metadata on a non-terminal order |
-| `PATCH` | `/api/orders/:id/status` | Transition order status (`{ "status": "in_progress" }`) |
+| `GET` | `/api/health` | Health check (public) |
+| `POST` | `/api/auth/login` | Sign in; returns a token (public, rate-limited) |
+| `GET` | `/api/orders` | One page of orders, with pagination info and board KPIs |
+| `GET` | `/api/orders/:id` | A single order |
+| `POST` | `/api/orders` | Create an order (always starts as `pending`) |
+| `PATCH` | `/api/orders/:id` | **Update the status** (`{ "status": "in_progress" }`) and/or edit an open order's details |
+| `PATCH` | `/api/orders/:id/status` | Same status change, kept as an alias |
 | `DELETE` | `/api/orders/:id` | Delete an order (`204 No Content`) |
 
-### Filtering by Status
+### Listing orders: `GET /api/orders`
 
-`status` accepts a single status, a comma-separated list, or `all` (the default). Repeated `status` parameters are also accepted, and duplicates are ignored. An empty value (`?status=`) also means all statuses, and `all` anywhere in the list wins (`?status=pending,all` returns every order).
+| Parameter | Values | Default |
+| --- | --- | --- |
+| `status` | `all`, one status, a comma-separated list, or a repeated parameter. Duplicates are ignored; `all` anywhere means every status. | `all` |
+| `priority_tier` | `all`, `low`, `normal`, `high`, `urgent` | `all` |
+| `workstation` | Exact name, case-insensitive | — |
+| `search` | Text found in the order number, product, SKU or workstation; case-insensitive. `%` and `_` match literally. Up to 100 characters. | — |
+| `sortBy` | `priority_score`, `due_date`, `created_at`, `quantity`, `order_number` | `priority_score` |
+| `sortDir` | `asc`, `desc` | `asc` for `due_date` and `order_number`, otherwise `desc` |
+| `page` | Whole number ≥ 1. A page past the end returns the last page. | `1` |
+| `pageSize` | 1 to 100 | `25` |
 
-```http
-GET /api/orders?status=pending,in_progress,on_hold
-```
-
-Unknown statuses return `400 Bad Request` with `VALIDATION_ERROR`. `summary.total` and `summary.byStatus` always describe the whole board; `summary.filteredTotal` counts the orders that match the current filters.
-
-### Example `POST /api/orders` Request
+Order numbers sort naturally (`PO-2026-999` comes before `PO-2026-1000`). Ties are broken by due date, then by id, so paging is stable.
 
 ```json
 {
-  "product_name": "CNC Aluminum Housing",
-  "sku": "SKU-CNC-402",
-  "quantity": 120,
-  "workstation": "Line A - CNC",
-  "priority_tier": "high",
-  "due_date": "2026-12-05",
-  "notes": "Anodized finish inspection required"
+  "orders": [
+    {
+      "id": 1,
+      "order_number": "PO-2026-1001",
+      "product_name": "CNC Aluminum Motor Housing",
+      "sku": "SKU-CNC-401",
+      "quantity": 120,
+      "workstation": "Line A - 5-Axis CNC",
+      "priority_tier": "urgent",
+      "status": "in_progress",
+      "due_date": "2026-12-02",
+      "notes": "Expedite anodized batch; QA sample pulled every 25 units.",
+      "started_at": "2026-12-02T13:48:59.308Z",
+      "completed_at": null,
+      "created_at": "2026-12-03T07:48:59.309Z",
+      "updated_at": "2026-12-03T07:48:59.309Z",
+      "priority_score": 100,
+      "priority_band": "critical",
+      "days_until_due": -1,
+      "is_overdue": true,
+      "allowed_transitions": ["on_hold", "completed", "cancelled"],
+      "primary_next_status": "completed"
+    }
+  ],
+  "pagination": { "page": 1, "pageSize": 25, "totalItems": 5000, "totalPages": 200 },
+  "summary": {
+    "total": 5000,
+    "filteredTotal": 5000,
+    "activeCount": 3334,
+    "overdueCount": 778,
+    "averagePriorityScore": 55,
+    "byStatus": { "pending": 1667, "in_progress": 1111, "on_hold": 556, "completed": 1111, "cancelled": 555 }
+  }
 }
 ```
 
+`summary` describes the whole board whatever the filters are, except `filteredTotal`, which counts the orders that match them. The table's **Order ID** column shows `order_number`; the numeric `id` is what the URLs use.
+
+### Creating an order: `POST /api/orders`
+
+The brief's three fields are enough:
+
+```json
+{ "product_name": "CNC Aluminum Housing", "quantity": 120, "due_date": "2026-12-05" }
+```
+
+| Field | Rule |
+| --- | --- |
+| `product_name` | Required, 2–120 characters |
+| `quantity` | Required, whole number from 1 to 1,000,000. A JSON number or a string of digits; `true`, arrays and `"1e2"` are rejected. |
+| `due_date` | Required, a real calendar date as `YYYY-MM-DD`. Past dates are accepted. |
+| `priority_tier` | `low`, `normal` (default), `high`, `urgent` |
+| `sku` | Optional. Blank, or 2–40 characters, stored uppercase |
+| `workstation` | Optional. Blank, or 2–80 characters |
+| `order_number` | Optional. 3–32 letters, digits or hyphens, stored uppercase. Generated as `PO-<year>-<n>` when left out. Must be unique, ignoring case. |
+| `notes` | Optional, up to 500 characters |
+
+Unknown fields are rejected rather than silently ignored. For example, sending `status` returns `Field "status" is not allowed.`: new orders always start as `pending`.
+
+### Updating an order: `PATCH /api/orders/:id`
+
+Send a new `status`, any of the editable fields above (except `order_number`), or both:
+
+```json
+{ "status": "in_progress" }
+```
+
+- The status change must be allowed by the [lifecycle](#status-lifecycle); otherwise `409 INVALID_STATUS_TRANSITION`, with `details.allowedTransitions`.
+- Starting an order records `started_at` and completing it records `completed_at`.
+- A combined update is applied in one statement: if any part is rejected, nothing changes.
+- Completed and cancelled orders can't be edited (`409 ORDER_TERMINAL`).
+- An empty body returns `400`: `Provide a status or at least one editable field.`
+- The response is the updated order with its new priority score.
+
+### Status lifecycle
+
+| Current status | Allowed next statuses | Main button |
+| --- | --- | --- |
+| `pending` | `in_progress`, `on_hold`, `cancelled` | **Start** |
+| `in_progress` | `on_hold`, `completed`, `cancelled` | **Complete** |
+| `on_hold` | `in_progress`, `cancelled` | **Resume** |
+| `completed` | none (final) | — |
+| `cancelled` | none (final) | — |
+
+Each order in an API response carries its `allowed_transitions` and `primary_next_status`, so the UI never keeps its own copy of these rules.
+
+### Errors
+
+Every error has the same shape:
+
+```json
+{
+  "error": {
+    "code": "VALIDATION_ERROR",
+    "message": "Product name must be at least 2 characters.",
+    "details": [{ "path": "product_name", "message": "Product name must be at least 2 characters." }]
+  }
+}
+```
+
+| Status | Code | When |
+| --- | --- | --- |
+| 400 | `VALIDATION_ERROR` | A param, query or body field is invalid. `details` lists one entry per problem. |
+| 400 | `INVALID_JSON` | The body isn't valid JSON |
+| 4xx | `BAD_REQUEST` | Any other unreadable request, such as an unsupported `Content-Encoding` (415) |
+| 401 | `AUTH_REQUIRED` | No `Bearer` token was sent |
+| 401 | `TOKEN_EXPIRED` | The token has expired: sign in again |
+| 401 | `INVALID_TOKEN` | The token is tampered, signed with another key, for another audience, or its user no longer exists |
+| 401 | `INVALID_CREDENTIALS` | Wrong username or password (same message for both) |
+| 404 | `NOT_FOUND` | No order has that id |
+| 404 | `ROUTE_NOT_FOUND` | Unknown URL |
+| 409 | `DUPLICATE_ORDER_NUMBER` | The order number is already used (ignoring case) |
+| 409 | `INVALID_STATUS_TRANSITION` | The status change isn't allowed. `details.allowedTransitions` lists the valid ones. |
+| 409 | `ORDER_TERMINAL` | Editing a completed or cancelled order |
+| 413 | `PAYLOAD_TOO_LARGE` | The body is over the 1 MB limit |
+| 429 | `TOO_MANY_LOGIN_ATTEMPTS` | Too many failed sign-ins from this IP; see `Retry-After` |
+| 500 | `INTERNAL_ERROR` | Unexpected failure. Details are logged on the server, never sent to the client. |
+
 ---
 
-## Running Tests
+## Deployment
 
-### Backend Tests (Service Unit + API Integration)
+### Architecture
 
-```bash
-cd production-order-dashboard/backend
-npm test
+```text
+Browser ──HTTPS──▶ Vercel (static Vue build, served from its CDN)
+   │
+   └──HTTPS, Authorization: Bearer <token>, CORS──▶ Render web service (Node + Express)
+                                                        └─▶ SQLite file on the instance's disk
 ```
 
-### Frontend Tests (Vue Component Specs)
+The frontend is static files; it talks to the API directly, cross-origin. The API allows only the origins in `CORS_ORIGIN`. Tokens travel in the `Authorization` header (no cookies), so there is no cross-site cookie or CSRF setup to get wrong.
+
+### Steps
+
+Prerequisite: the repository is pushed to GitHub (or GitLab/Bitbucket).
+
+1. **API on Render.** In the Render dashboard choose **New > Blueprint** and select the repository. Render reads `render.yaml` and asks for three values:
+   - `AUTH_USERNAME` and `AUTH_PASSWORD`: the account reviewers will sign in with. Use a strong password; values containing `change-me` are refused.
+   - `CORS_ORIGIN`: enter `http://localhost:5173` for now; the Vercel URL replaces it in step 3.
+
+   `JWT_SECRET` is generated by Render, `NODE_ENV=production`, `TRUST_PROXY=1` and Node 24.14.0 are already set. When the deploy finishes, open `https://<service>.onrender.com/api/health`; it should return `{"status":"ok",...}`.
+2. **Frontend on Vercel.** **Add New > Project**, import the same repository, set **Root Directory** to `frontend` (Vercel detects Vite: build `npm run build`, output `dist`), and add the environment variable `VITE_API_BASE_URL` = `https://<service>.onrender.com/api`. Deploy.
+3. **Connect them.** In Render, set `CORS_ORIGIN` to the Vercel production URL, e.g. `https://<project>.vercel.app` (origin only, no path or trailing slash). Saving restarts the service.
+4. **Verify end to end** on the Vercel URL: sign in, create an order with only product, quantity and due date, start it, and check that its score updates. Signing out and back in, and a wrong password, should behave as locally.
+5. **Record the URLs** in [Live deployment](#live-deployment), only after step 4 passes.
+
+Vercel preview deployments get their own URLs. To use them, add each one to `CORS_ORIGIN` (comma-separated).
+
+### Production notes
+
+- **Free plan data is temporary.** Render's free web services have no persistent disk: the SQLite file is lost on every redeploy and restart, and when an idle service spins down after 15 minutes. The service then starts with the 9 sample orders again (`SEED_ON_EMPTY=true`) and recreates the sign-in account from its settings. For lasting data, use a paid instance with a persistent disk and set `DB_PATH` to a file on it, or move to PostgreSQL.
+- **Cold starts.** After spinning down, the first request takes up to about a minute while the service starts.
+- **Rate-limit IPs.** `TRUST_PROXY=1` assumes one Render proxy in front of the service, which is the common setup but not something Render documents. If sign-in attempts from different people end up sharing one limit, check the `X-Forwarded-For` chain and adjust. The failed-attempt counters live in memory, so they also reset whenever the service restarts or spins down.
+
+### Deployment rehearsal
+
+Because no hosting account was available, the deployed setup was rehearsed on one machine on 2026-12-03:
+
+- The frontend was built with `VITE_API_BASE_URL` pointing at a different origin and served with `vite preview`.
+- The API ran with `NODE_ENV=production`, `CORS_ORIGIN` set to the frontend's origin only, `TRUST_PROXY=1` and a fresh database.
+
+In a real browser, these all worked:
+
+- a wrong password is rejected, the correct one signs in;
+- orders load cross-origin with the token;
+- an order created from the brief's three fields appears with its score;
+- `PATCH /api/orders/:id` starts it and the score rises by 5;
+- a reload keeps the session;
+- a tampered token sends the user back to sign-in with the reason;
+- sign-out clears the session;
+- the layout works at 375 px and 1366 px wide.
+
+From the command line:
+
+- requests with no token or a forged token got `401`;
+- a preflight from another origin got no CORS approval.
+
+This does not replace testing the real deployment (step 4).
+
+---
+
+## Scalability considerations
+
+Built to stay fast with thousands of orders:
+
+1. **Pagination on the server.** `GET /api/orders` returns one page (25 rows by default, at most 100) plus totals, never the whole table.
+2. **KPIs computed on the server**, so the client never needs every row for the summary cards or status counts.
+3. **Fewer, cheaper requests.** Search waits for a 300 ms pause in typing, and responses to superseded requests are dropped.
+4. **Indexed lookups** on `status`, `due_date` and `priority_tier`, and on order numbers through the `UNIQUE` index (numbers are stored uppercase, so no `LOWER()` scan).
+5. **Bounded input.** Page size is capped at 100, bodies at 1 MB, and the status filter list is trimmed before validation, so no single request can force an oversized response.
+6. **A stateless API.** Sessions are signed tokens, not server memory, so more API instances can be added without sticky sessions (once the database is shared; see below).
+
+### Measurements
+
+Measured on 2026-12-03 with Node 24.14.0, an in-memory SQLite database filled by the bulk seeder, and real HTTP requests on localhost; each figure is the median of 7 requests. These were taken before sign-in was added; requests now also verify one HS256 token signature, which was not re-measured.
+
+| Orders in database | Page 1 (25 rows) | `status=pending` | `search=flange` | Response size |
+| --- | --- | --- | --- | --- |
+| 10,000 | 48 ms | 65 ms | 50 ms | 14 KB |
+| 50,000 | 268 ms | 300 ms | 275 ms | 14 KB |
+| 100,000 | 542 ms | 614 ms | 549 ms | 14 KB |
+
+Before pagination, the unfiltered list at 10,000 orders was a **5,036 KB** response; it is now **14 KB**, and the browser renders 25 rows.
+
+### Where this design stops scaling, and what comes next
+
+Response size no longer grows with the data, but server time does. The service reads every matching row and scores it in JavaScript, because the score depends on today's date and the formula lives in one place. That is fine into the tens of thousands of orders and reaches about half a second at 100,000. In order of value:
+
+1. **Store the priority score in a column**, recomputed on every write and by a nightly job (urgency changes daily). Then sort and page in SQL (`ORDER BY … LIMIT`, or keyset pagination for deep pages) with a composite index on `(status, priority_score)`.
+2. **Compute KPIs with `GROUP BY` queries** instead of loading rows, and use an FTS5 (or PostgreSQL full-text) index for search.
+3. **Move to PostgreSQL** when more than one API instance or many concurrent writers are needed. SQLite allows one writer at a time; only the repositories change.
+4. **Caching.**
+   - The built frontend is already cached on Vercel's CDN (file names change with each build).
+   - On the API, the board KPIs suit a short-lived cache (a few seconds, cleared on every write). Use memory for one instance and Redis for several.
+   - Order lists stay uncached: they are per-user, authenticated and change often.
+5. **Load balancing.** With a shared database, run several identical API instances behind a load balancer (Render scaling, or Nginx / a cloud load balancer) with health checks on `/api/health`. Two pieces of state must move out of process first: the login rate-limit counters (to a Redis store for `express-rate-limit`) and the bootstrap account step (run it once, as a release task).
+6. **Live updates** over Server-Sent Events or WebSockets instead of manual refresh, when many people watch the board at once.
+
+### Extending to microservices or a distributed system
+
+Split only when teams or load need it; the layers above are the seams:
+
+- **Identity service** (or a managed identity provider) issues tokens signed with an asymmetric key (RS256/EdDSA) and publishes its public keys (JWKS). Every other service verifies tokens locally, so no shared secret is needed.
+- **Orders service** owns orders and the status lifecycle, with its own PostgreSQL database. It publishes events such as `order.created` and `order.status_changed` through a broker (RabbitMQ, Kafka or NATS). An outbox table ensures an event is sent if, and only if, the change was saved.
+- **Scheduling/scoring service** consumes those events, maintains scores and per-workstation queues, and runs the nightly re-score. This is also where a learned model could later replace the rule weights without touching the Orders service.
+- **Notifications service** alerts planners about orders that are at risk or overdue.
+- **An API gateway** in front handles TLS, routing, rate limiting and token checks, and adds request IDs for tracing across services (OpenTelemetry).
+- **Reliability:** idempotency keys on create requests, retries with back-off, and dashboards and alerts per service.
+
+---
+
+## Assumptions
+
+- **The brief's "toggle between Pending and In Progress" is covered by the lifecycle.** Pending moves to In Progress with **Start**; an order that has started can't go back to Pending, because that would erase the fact that work began. To pause, use **Hold**, then **Resume**. `PATCH /api/orders/:id` changes the status as the brief specifies.
+- **SKU and workstation are optional.** The brief's form has product, quantity and due date only, so those three (plus the defaulted tier) are all an order needs. A SKU or workstation, if given, is still validated. Orders without a workstation show as "Unassigned".
+- **One site, one time zone.** Due dates are calendar dates compared in UTC, so an order becomes overdue at UTC midnight.
+- **Past due dates are allowed** when creating an order, for example to record backlog. The form warns but doesn't block it.
+- **One sign-in account, one role.** The account comes from `AUTH_USERNAME` / `AUTH_PASSWORD`; anyone signed in can create, change and delete orders. There is no self-registration or password reset in the UI.
+- **Editing details is API-only.** The dashboard covers creating, changing status and deleting; `PATCH /api/orders/:id` can also edit an open order's details but has no form yet.
+- **Completed and cancelled are final**, and **deleting is permanent** (no soft delete or audit trail).
+
+## Known limitations and trade-offs
+
+- **Not deployed yet.** Deployment is prepared and rehearsed locally but has not been run on Vercel/Render; see [Deployment](#deployment).
+- **Signing out doesn't revoke the token, and neither does changing the password.** Tokens are stateless, so a stolen token works until it expires (8 hours by default). Mitigations available today: a shorter `JWT_TTL_MINUTES`, or changing `JWT_SECRET` to end every session at once. A token version stored per user (checked on each request), or short-lived access tokens with refresh tokens, would close the gap.
+- **The token is readable by page scripts** (`sessionStorage`). The app renders no untrusted HTML (no `v-html`; Vue escapes all text), which is the main defence. An `httpOnly` cookie would hide it from scripts but needs CSRF protection and cross-site cookie settings between Vercel and Render; a Content-Security-Policy header on the frontend host would add defence in depth.
+- **Temporary data on Render's free plan** and **unverified proxy hop count** (see [Production notes](#production-notes)).
+- **Dependency advisories** (`npm audit`, 2026-12-03):
+  - **`zod` 3.25** (backend, production): [GHSA-mrhx-c7xc-m3w5](https://github.com/advisories/GHSA-mrhx-c7xc-m3w5), rated high: a huge array sent to an array schema with no length limit makes Zod record one issue per bad element. The fix is only in Zod 4.6.6+, a major upgrade that changes the error-message API used throughout the schemas. Here the only array schema is the status filter, whose values are de-duplicated and cut to 7 before Zod runs, and Node rejects URLs over 16 KB. Upgrading to Zod 4 is the clean fix.
+  - **Test tooling only** (`tinypool` critical; `@vitest/mocker`, `glob`, `minimatch` moderate) comes from Vitest 3 and its coverage and test-utils dependencies. None of it is in the running API or the built frontend; the fix is the Vitest 5 major upgrade.
+  - The frontend's production dependencies have no advisories, and the auth packages (`jose`, `bcryptjs`, `express-rate-limit`) have none.
+- **Confirmations use the browser's `confirm()` dialog**: accessible, but it can't be styled.
+- **No automated end-to-end browser tests.** The main flows are covered by component, store and app-level tests with a mocked network, and were checked by hand in a real browser (see [Deployment rehearsal](#deployment-rehearsal)).
+
+---
+
+## Testing
 
 ```bash
-cd production-order-dashboard/frontend
-npm test
+cd backend && npm test             # or: npm run test:coverage
+cd frontend && npm test            # or: npm run test:coverage
 ```
+
+| Suite | Tests | Statements / branches |
+| --- | --- | --- |
+| Backend | 241 | 97.7% / 94.7% |
+| Frontend | 180 | 96.9% / 90.7% |
+
+Figures are from 2026-12-03.
+
+**Strategy:** test each rule where it lives, then test the seams.
+
+- **Unit tests** cover the pure parts:
+  - the status lifecycle;
+  - the priority score: every factor table, the bands, and that a bigger quantity or closer deadline never lowers the score;
+  - pagination;
+  - configuration checks;
+  - form validation.
+- **Service tests** run the business rules against an in-memory SQLite database. They cover transitions, scoring and the timestamps recorded on start and completion, atomic combined updates, and the startup account: created, unchanged on restart, re-hashed when the password changes.
+- **HTTP integration tests** (Supertest, in-memory SQLite, fixed clock) cover:
+  - every endpoint, status code and error code;
+  - sign-in: response shape, wrong password vs unknown user, rate limit;
+  - every order endpoint rejecting a missing, expired, tampered, wrongly signed, `alg: none`, wrong-audience or deleted-user token;
+  - validation edge cases.
+- **Frontend tests** (jsdom) cover:
+  - the HTTP client: the token header, and which 401s end the session (a late 401 for an earlier token does not);
+  - both Pinia stores: session restore, expiry timer, sign-out, and ignoring replies that arrive after their session has ended;
+  - each component: rendering, accessibility attributes and events;
+  - app-level flow tests: signed-out view, sign-in, reload, sign-out, and an expired session returning to sign-in.
+- **Manual checks** in a real browser against a production-mode build, as described in [Deployment rehearsal](#deployment-rehearsal).
+
+## Troubleshooting
+
+- **`Invalid configuration:` on startup:** the message lists each problem. Usually `JWT_SECRET` is missing or shorter than 32 characters, or `AUTH_USERNAME` is set without `AUTH_PASSWORD`. Compare `backend/.env` with `.env.example`.
+- **"Incorrect username or password." locally:** the password is whatever `AUTH_PASSWORD` was when the API last started. Restart the API after editing `.env`.
+- **The deployed app can't reach the API**, or the browser console shows a CORS error: check that `VITE_API_BASE_URL` ends in `/api`, that the frontend was redeployed after setting it (it is built in), and that `CORS_ORIGIN` on Render is exactly the frontend's origin.
+- **An error mentioning `node:sqlite`:** Node is older than 22.13. Check with `node -v` and upgrade.
+- **Port 3001 or 5173 already in use:** set `PORT` in `backend/.env` and update the proxy target in `frontend/vite.config.js`. If the frontend runs on another port, also update `CORS_ORIGIN`.
+- **Start again with clean data:** stop the API, then run `npm run seed:reset` in `backend/`.

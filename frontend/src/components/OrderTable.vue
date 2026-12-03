@@ -1,6 +1,13 @@
 <script setup>
+import { computed } from 'vue';
 import StatusBadge from './StatusBadge.vue';
 import StatusToggleButton from './StatusToggleButton.vue';
+import { priorityBandLabel } from '../constants/priorityBands.js';
+import { PRIORITY_TIER_OPTIONS } from '../constants/priorityTiers.js';
+
+function tierLabel(tier) {
+  return PRIORITY_TIER_OPTIONS.find((option) => option.value === tier)?.label ?? tier;
+}
 
 const props = defineProps({
   orders: {
@@ -23,9 +30,31 @@ const props = defineProps({
     type: String,
     default: 'desc',
   },
+  /** Why the list failed to load; shown instead of the table when there is nothing to show. */
+  loadError: {
+    type: String,
+    default: null,
+  },
+  /** Lets the empty state tell "nothing matches" apart from "no orders yet". */
+  hasActiveFilters: {
+    type: Boolean,
+    default: false,
+  },
 });
 
-const emit = defineEmits(['transition-status', 'delete-order', 'sort-change']);
+const emit = defineEmits(['transition-status', 'delete-order', 'sort-change', 'retry', 'reset-filters']);
+
+const SORT_COLUMN_NAMES = {
+  order_number: 'order ID',
+  quantity: 'quantity',
+  priority_score: 'priority score',
+  due_date: 'due date',
+};
+
+const sortDescription = computed(() => {
+  const column = SORT_COLUMN_NAMES[props.sortBy] ?? props.sortBy;
+  return `sorted by ${column}, ${props.sortDir === 'asc' ? 'ascending' : 'descending'}`;
+});
 
 function isRowUpdating(id) {
   return props.updatingIds.includes(id);
@@ -48,58 +77,120 @@ function formatDueHint(order) {
   return `In ${order.days_until_due}d`;
 }
 
+function isSortedBy(column) {
+  return props.sortBy === column;
+}
+
+function ariaSort(column) {
+  if (!isSortedBy(column)) return undefined;
+  return props.sortDir === 'asc' ? 'ascending' : 'descending';
+}
+
 function sortIndicator(column) {
-  if (props.sortBy !== column) return '';
-  return props.sortDir === 'asc' ? ' ▲' : ' ▼';
+  if (!isSortedBy(column)) return '↕';
+  return props.sortDir === 'asc' ? '▲' : '▼';
 }
 
 function handleTransition(payload) {
   emit('transition-status', payload);
 }
 
-function handleDelete(id) {
-  emit('delete-order', id);
+function confirmDelete(order) {
+  const confirmed = window.confirm(`Delete order ${order.order_number}? This cannot be undone.`);
+  if (confirmed) {
+    emit('delete-order', order.id);
+  }
 }
 </script>
 
 <template>
-  <div class="table-card">
-    <div v-if="loading && orders.length === 0" class="table-state" data-testid="loading-orders">
+  <div
+    class="table-card"
+    :class="{ 'table-card--busy': loading && orders.length > 0 }"
+    :aria-busy="loading ? 'true' : 'false'"
+  >
+    <div
+      v-if="loadError && orders.length === 0"
+      class="table-state"
+      role="alert"
+      data-testid="orders-load-error"
+    >
+      <p class="table-state__title">Production orders could not be loaded.</p>
+      <p class="table-state__detail">{{ loadError }}</p>
+      <button type="button" class="state-btn" @click="emit('retry')">Try again</button>
+    </div>
+
+    <div
+      v-else-if="loading && orders.length === 0"
+      class="table-state"
+      role="status"
+      data-testid="loading-orders"
+    >
       Loading production orders...
     </div>
 
     <div v-else-if="orders.length === 0" class="table-state" data-testid="empty-orders">
-      No production orders match your current filters.
+      <template v-if="hasActiveFilters">
+        <p class="table-state__title">No production orders match your filters.</p>
+        <button type="button" class="state-btn" @click="emit('reset-filters')">Reset filters</button>
+      </template>
+      <template v-else>
+        <p class="table-state__title">No production orders yet.</p>
+        <p class="table-state__detail">Use "New order" above to schedule the first one.</p>
+      </template>
     </div>
 
     <div v-else class="table-scroll">
       <table class="orders-table">
+        <caption class="sr-only">
+          Production orders, {{ sortDescription }}
+        </caption>
         <thead>
           <tr>
-            <th>
+            <th scope="col" :aria-sort="ariaSort('order_number')">
               <button type="button" class="sort-btn" @click="emit('sort-change', 'order_number')">
-                Order #{{ sortIndicator('order_number') }}
+                Order ID
+                <span
+                  class="sort-indicator"
+                  :class="{ 'sort-indicator--idle': !isSortedBy('order_number') }"
+                  aria-hidden="true"
+                >{{ sortIndicator('order_number') }}</span>
               </button>
             </th>
-            <th>Product / SKU</th>
-            <th>Workstation</th>
-            <th class="num-col">
+            <th scope="col">Product / SKU</th>
+            <th scope="col">Workstation</th>
+            <th scope="col" class="num-col" :aria-sort="ariaSort('quantity')">
               <button type="button" class="sort-btn" @click="emit('sort-change', 'quantity')">
-                Qty{{ sortIndicator('quantity') }}
+                Qty
+                <span
+                  class="sort-indicator"
+                  :class="{ 'sort-indicator--idle': !isSortedBy('quantity') }"
+                  aria-hidden="true"
+                >{{ sortIndicator('quantity') }}</span>
               </button>
             </th>
-            <th>
+            <th scope="col" :aria-sort="ariaSort('priority_score')">
               <button type="button" class="sort-btn" @click="emit('sort-change', 'priority_score')">
-                Priority{{ sortIndicator('priority_score') }}
+                Priority
+                <span
+                  class="sort-indicator"
+                  :class="{ 'sort-indicator--idle': !isSortedBy('priority_score') }"
+                  aria-hidden="true"
+                >{{ sortIndicator('priority_score') }}</span>
               </button>
             </th>
-            <th>
+            <th scope="col" :aria-sort="ariaSort('due_date')">
               <button type="button" class="sort-btn" @click="emit('sort-change', 'due_date')">
-                Due Date{{ sortIndicator('due_date') }}
+                Due Date
+                <span
+                  class="sort-indicator"
+                  :class="{ 'sort-indicator--idle': !isSortedBy('due_date') }"
+                  aria-hidden="true"
+                >{{ sortIndicator('due_date') }}</span>
               </button>
             </th>
-            <th>Status</th>
-            <th>Actions</th>
+            <th scope="col">Status</th>
+            <th scope="col">Actions</th>
           </tr>
         </thead>
         <tbody>
@@ -115,20 +206,32 @@ function handleDelete(id) {
             <td>
               <div class="product-name">{{ order.product_name }}</div>
               <div class="product-meta">
-                <span class="sku-tag">{{ order.sku }}</span>
+                <span v-if="order.sku" class="sku-tag">{{ order.sku }}</span>
                 <span v-if="order.notes" class="order-notes" :title="order.notes">
                   {{ order.notes }}
                 </span>
               </div>
             </td>
-            <td>{{ order.workstation }}</td>
-            <td class="num-col">{{ order.quantity.toLocaleString() }}</td>
+            <td data-testid="workstation">
+              <template v-if="order.workstation">{{ order.workstation }}</template>
+              <span v-else class="muted">Unassigned</span>
+            </td>
+            <td class="num-col">{{ order.quantity.toLocaleString('en-US') }}</td>
             <td>
               <div class="priority-cell">
-                <span class="score-pill" :class="`score-pill--${order.priority_band}`">
-                  {{ order.priority_score }}
+                <span
+                  class="score-pill"
+                  :class="`score-pill--${order.priority_band}`"
+                  data-testid="priority-score"
+                >{{ order.priority_score }}</span>
+                <span class="priority-detail">
+                  <span
+                    class="priority-level"
+                    :class="`priority-level--${order.priority_band}`"
+                    data-testid="priority-level"
+                  >{{ priorityBandLabel(order.priority_band) }}</span>
+                  <span class="tier-label" data-testid="priority-tier">{{ tierLabel(order.priority_tier) }} tier</span>
                 </span>
-                <span class="tier-label">{{ order.priority_tier }}</span>
               </div>
             </td>
             <td>
@@ -144,8 +247,10 @@ function handleDelete(id) {
               <div class="actions-cell">
                 <StatusToggleButton
                   :order-id="order.id"
+                  :order-number="order.order_number"
                   :status="order.status"
                   :allowed-transitions="order.allowed_transitions"
+                  :primary-next-status="order.primary_next_status"
                   :disabled="isRowUpdating(order.id)"
                   @transition="handleTransition"
                 />
@@ -155,7 +260,7 @@ function handleDelete(id) {
                   data-testid="delete-order-btn"
                   :disabled="isRowUpdating(order.id)"
                   :aria-label="`Delete order ${order.order_number}`"
-                  @click="handleDelete(order.id)"
+                  @click="confirmDelete(order)"
                 >
                   Delete
                 </button>
@@ -175,13 +280,50 @@ function handleDelete(id) {
   border-radius: 12px;
   overflow: hidden;
   box-shadow: 0 1px 3px rgba(15, 23, 42, 0.05);
+  transition: opacity 0.15s ease;
+}
+
+.table-card--busy {
+  opacity: 0.6;
 }
 
 .table-state {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.5rem;
   padding: 2.5rem 1.5rem;
   text-align: center;
-  color: #64748b;
+  color: #475569;
   font-size: 0.95rem;
+}
+
+.table-state__title {
+  margin: 0;
+  font-weight: 600;
+  color: #0f172a;
+}
+
+.table-state__detail {
+  margin: 0;
+  font-size: 0.88rem;
+}
+
+.state-btn {
+  margin-top: 0.25rem;
+  padding: 0.45rem 0.9rem;
+  border: 1px solid #cbd5e1;
+  border-radius: 8px;
+  background: #ffffff;
+  font: inherit;
+  font-size: 0.85rem;
+  font-weight: 600;
+  color: #0f172a;
+  cursor: pointer;
+}
+
+.state-btn:hover {
+  background: #f8fafc;
 }
 
 .table-scroll {
@@ -226,6 +368,9 @@ function handleDelete(id) {
 }
 
 .sort-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
   background: none;
   border: none;
   padding: 0;
@@ -238,6 +383,14 @@ function handleDelete(id) {
 
 .sort-btn:hover {
   color: #0f172a;
+}
+
+.sort-indicator {
+  font-size: 0.7rem;
+}
+
+.sort-indicator--idle {
+  color: #94a3b8;
 }
 
 .num-col {
@@ -260,7 +413,9 @@ function handleDelete(id) {
 .product-meta {
   display: flex;
   align-items: center;
-  gap: 0.45rem;
+  /* Notes drop below the SKU when the column is narrow, instead of widening the table. */
+  flex-wrap: wrap;
+  gap: 0.2rem 0.45rem;
   margin-top: 0.2rem;
 }
 
@@ -271,6 +426,9 @@ function handleDelete(id) {
   background: #f1f5f9;
   border-radius: 4px;
   color: #475569;
+  /* Keep codes like SKU-CNC-401 on one line when the notes beside them are long. */
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .order-notes {
@@ -320,13 +478,51 @@ function handleDelete(id) {
 
 .score-pill--none {
   background: #f1f5f9;
-  color: #64748b;
+  color: #475569;
+}
+
+.priority-detail {
+  display: flex;
+  flex-direction: column;
+  line-height: 1.25;
+}
+
+/* The level is written out so it never depends on colour alone. */
+.priority-level {
+  font-size: 0.8rem;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.priority-level--critical {
+  color: #b91c1c;
+}
+
+.priority-level--high {
+  color: #c2410c;
+}
+
+.priority-level--medium {
+  color: #a16207;
+}
+
+.priority-level--low {
+  color: #0369a1;
+}
+
+.priority-level--none {
+  color: #475569;
 }
 
 .tier-label {
-  text-transform: capitalize;
-  font-size: 0.78rem;
+  font-size: 0.75rem;
   color: #64748b;
+  white-space: nowrap;
+}
+
+.muted {
+  color: #64748b;
+  font-style: italic;
 }
 
 .due-date {
@@ -349,6 +545,8 @@ function handleDelete(id) {
   align-items: center;
   gap: 0.45rem;
   flex-wrap: wrap;
+  /* Room for the status buttons on one line (Delete below), as on wide screens. */
+  min-width: 14rem;
 }
 
 .delete-btn {
@@ -371,5 +569,17 @@ function handleDelete(id) {
 .delete-btn:disabled {
   opacity: 0.5;
   cursor: not-allowed;
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
 }
 </style>

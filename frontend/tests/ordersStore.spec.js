@@ -1,18 +1,17 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createPinia, setActivePinia } from 'pinia';
 
 vi.mock('../src/api/ordersApi.js', () => ({
   listOrders: vi.fn(),
   createOrder: vi.fn(),
-  updateOrder: vi.fn(),
-  transitionOrderStatus: vi.fn(),
+  updateOrderStatus: vi.fn(),
   deleteOrder: vi.fn(),
 }));
 
 import * as ordersApi from '../src/api/ordersApi.js';
 import { useOrdersStore } from '../src/stores/orders.js';
 
-function buildListResult(orderNumbers) {
+function buildListResult(orderNumbers, pagination = {}) {
   return {
     orders: orderNumbers.map((orderNumber, index) => ({ id: index + 1, order_number: orderNumber })),
     summary: {
@@ -22,6 +21,13 @@ function buildListResult(orderNumbers) {
       overdueCount: 0,
       averagePriorityScore: 0,
       byStatus: {},
+    },
+    pagination: {
+      page: 1,
+      pageSize: 25,
+      totalItems: orderNumbers.length,
+      totalPages: 1,
+      ...pagination,
     },
   };
 }
@@ -36,15 +42,27 @@ function createDeferred() {
   return { promise, resolve, reject };
 }
 
+function apiError(status, message) {
+  return Object.assign(new Error(message), { status });
+}
+
 function orderNumbersIn(store) {
   return store.orders.map((order) => order.order_number);
+}
+
+function lastListCall() {
+  return vi.mocked(ordersApi.listOrders).mock.lastCall[0];
 }
 
 describe('orders store', () => {
   beforeEach(() => {
     setActivePinia(createPinia());
-    vi.mocked(ordersApi.listOrders).mockReset();
+    vi.resetAllMocks();
     vi.mocked(ordersApi.listOrders).mockResolvedValue(buildListResult([]));
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
   });
 
   describe('status filter', () => {
@@ -148,18 +166,354 @@ describe('orders store', () => {
       older.reject(new Error('Network down'));
       await olderLoad;
 
-      expect(store.error).toBeNull();
+      expect(store.loadError).toBeNull();
       expect(orderNumbersIn(store)).toEqual(['PO-NEW']);
     });
 
-    it('reports an error from the latest request', async () => {
+    it('reports a list failure as loadError, separate from action errors', async () => {
       const store = useOrdersStore();
       vi.mocked(ordersApi.listOrders).mockRejectedValueOnce(new Error('Network down'));
 
       await store.loadOrders();
 
-      expect(store.error).toBe('Network down');
+      expect(store.loadError).toBe('Network down');
+      expect(store.error).toBeNull();
       expect(store.loading).toBe(false);
+    });
+
+    it('clears loadError once a reload succeeds', async () => {
+      const store = useOrdersStore();
+      vi.mocked(ordersApi.listOrders).mockRejectedValueOnce(new Error('Network down'));
+      await store.loadOrders();
+
+      await store.loadOrders();
+
+      expect(store.loadError).toBeNull();
+    });
+  });
+
+  describe('pagination', () => {
+    it('requests the first page at the default page size', async () => {
+      const store = useOrdersStore();
+
+      await store.loadOrders();
+
+      expect(lastListCall()).toMatchObject({ page: 1, pageSize: 25 });
+    });
+
+    it('stores the pagination metadata returned by the server', async () => {
+      const store = useOrdersStore();
+      vi.mocked(ordersApi.listOrders).mockResolvedValueOnce(
+        buildListResult(['PO-1'], { totalItems: 60, totalPages: 3 }),
+      );
+
+      await store.loadOrders();
+
+      expect(store.pagination).toEqual({ page: 1, pageSize: 25, totalItems: 60, totalPages: 3 });
+    });
+
+    it('loads the requested page', async () => {
+      const store = useOrdersStore();
+      vi.mocked(ordersApi.listOrders).mockResolvedValueOnce(buildListResult([], { page: 3, totalPages: 4 }));
+
+      await store.setPage(3);
+
+      expect(lastListCall().page).toBe(3);
+      expect(store.filters.page).toBe(3);
+    });
+
+    it('returns to page 1 when the page size changes', async () => {
+      const store = useOrdersStore();
+      vi.mocked(ordersApi.listOrders).mockResolvedValueOnce(buildListResult([], { page: 3, totalPages: 4 }));
+      await store.setPage(3);
+
+      await store.setPageSize(50);
+
+      expect(lastListCall()).toMatchObject({ page: 1, pageSize: 50 });
+    });
+
+    it.each([
+      ['a status filter', (store) => store.setStatuses(['pending'])],
+      ['a priority filter', (store) => store.setFilter('priority_tier', 'urgent')],
+      ['the sort column', (store) => store.setSort('due_date')],
+      ['a filter reset', (store) => store.resetFilters()],
+    ])('returns to page 1 when %s changes', async (_label, change) => {
+      const store = useOrdersStore();
+      vi.mocked(ordersApi.listOrders).mockResolvedValueOnce(buildListResult([], { page: 2, totalPages: 3 }));
+      await store.setPage(2);
+
+      await change(store);
+
+      expect(lastListCall().page).toBe(1);
+    });
+
+    it('keeps the chosen page size when filters are reset', async () => {
+      const store = useOrdersStore();
+      await store.setPageSize(100);
+
+      await store.resetFilters();
+
+      expect(lastListCall().pageSize).toBe(100);
+    });
+
+    it('follows the server when it clamps a page that no longer exists', async () => {
+      const store = useOrdersStore();
+      vi.mocked(ordersApi.listOrders).mockResolvedValueOnce(buildListResult([], { page: 2, totalPages: 2 }));
+
+      await store.setPage(5);
+
+      expect(store.filters.page).toBe(2);
+      expect(store.pagination.page).toBe(2);
+    });
+  });
+
+  describe('search', () => {
+    it('updates the search text at once but waits for typing to pause before loading', async () => {
+      vi.useFakeTimers();
+      const store = useOrdersStore();
+
+      store.setSearch('ge');
+      store.setSearch('gear');
+
+      expect(store.filters.search).toBe('gear');
+      expect(ordersApi.listOrders).not.toHaveBeenCalled();
+
+      await vi.advanceTimersByTimeAsync(300);
+
+      expect(ordersApi.listOrders).toHaveBeenCalledTimes(1);
+      expect(lastListCall()).toMatchObject({ search: 'gear', page: 1 });
+    });
+
+    it('drops a pending search load when another load starts first', async () => {
+      vi.useFakeTimers();
+      const store = useOrdersStore();
+
+      store.setSearch('gear');
+      await store.setStatuses(['pending']);
+      await vi.advanceTimersByTimeAsync(300);
+
+      expect(ordersApi.listOrders).toHaveBeenCalledTimes(1);
+      expect(lastListCall()).toMatchObject({ search: 'gear', statuses: ['pending'] });
+    });
+  });
+
+  describe('addOrder', () => {
+    it('creates the order, announces it, and reloads the list', async () => {
+      const store = useOrdersStore();
+      vi.mocked(ordersApi.createOrder).mockResolvedValueOnce({ id: 9, order_number: 'PO-NEW-9' });
+
+      const created = await store.addOrder({ product_name: 'Gear Hub' });
+
+      expect(created.order_number).toBe('PO-NEW-9');
+      expect(store.notice).toBe('Order PO-NEW-9 created.');
+      expect(ordersApi.listOrders).toHaveBeenCalledTimes(1);
+      expect(store.submitting).toBe(false);
+    });
+
+    it('rethrows a failure for the form to show, without a page-level error', async () => {
+      const store = useOrdersStore();
+      const failure = apiError(400, 'SKU is required.');
+      vi.mocked(ordersApi.createOrder).mockRejectedValueOnce(failure);
+
+      await expect(store.addOrder({})).rejects.toBe(failure);
+
+      expect(store.error).toBeNull();
+      expect(store.notice).toBeNull();
+      expect(store.submitting).toBe(false);
+      expect(ordersApi.listOrders).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('changeOrderStatus', () => {
+    it('announces the new status and reloads the list', async () => {
+      const store = useOrdersStore();
+      vi.mocked(ordersApi.updateOrderStatus).mockResolvedValueOnce({
+        id: 1,
+        order_number: 'PO-1',
+        status: 'in_progress',
+      });
+
+      const succeeded = await store.changeOrderStatus(1, 'in_progress');
+
+      expect(succeeded).toBe(true);
+      expect(ordersApi.updateOrderStatus).toHaveBeenCalledWith(1, 'in_progress');
+      expect(store.notice).toBe('Order PO-1 moved to In Progress.');
+      expect(ordersApi.listOrders).toHaveBeenCalledTimes(1);
+      expect(store.updatingIds).toEqual([]);
+    });
+
+    it('marks the row as updating while the request is in flight', async () => {
+      const store = useOrdersStore();
+      const pending = createDeferred();
+      vi.mocked(ordersApi.updateOrderStatus).mockReturnValueOnce(pending.promise);
+
+      const change = store.changeOrderStatus(4, 'on_hold');
+      expect(store.updatingIds).toEqual([4]);
+
+      pending.resolve({ id: 4, order_number: 'PO-4', status: 'on_hold' });
+      await change;
+      expect(store.updatingIds).toEqual([]);
+    });
+
+    it('reports a failure and reloads when the order changed elsewhere', async () => {
+      const store = useOrdersStore();
+      vi.mocked(ordersApi.updateOrderStatus).mockRejectedValueOnce(
+        apiError(409, 'Cannot transition order from completed to in_progress.'),
+      );
+
+      const succeeded = await store.changeOrderStatus(1, 'in_progress');
+
+      expect(succeeded).toBe(false);
+      expect(store.error).toBe('Cannot transition order from completed to in_progress.');
+      expect(store.notice).toBeNull();
+      expect(ordersApi.listOrders).toHaveBeenCalledTimes(1);
+    });
+
+    it('does not reload after a failure that left the list unchanged', async () => {
+      const store = useOrdersStore();
+      vi.mocked(ordersApi.updateOrderStatus).mockRejectedValueOnce(apiError(0, 'Unable to reach the server.'));
+
+      await store.changeOrderStatus(1, 'in_progress');
+
+      expect(store.error).toBe('Unable to reach the server.');
+      expect(ordersApi.listOrders).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('removeOrder', () => {
+    it('deletes the order, announces it by order number, and reloads', async () => {
+      const store = useOrdersStore();
+      vi.mocked(ordersApi.listOrders).mockResolvedValueOnce(buildListResult(['PO-1', 'PO-2']));
+      await store.loadOrders();
+      vi.mocked(ordersApi.deleteOrder).mockResolvedValueOnce(undefined);
+
+      const succeeded = await store.removeOrder(2);
+
+      expect(succeeded).toBe(true);
+      expect(ordersApi.deleteOrder).toHaveBeenCalledWith(2);
+      expect(store.notice).toBe('Order PO-2 deleted.');
+      expect(ordersApi.listOrders).toHaveBeenCalledTimes(2);
+    });
+
+    it('reloads when the order was already deleted elsewhere', async () => {
+      const store = useOrdersStore();
+      vi.mocked(ordersApi.deleteOrder).mockRejectedValueOnce(apiError(404, 'Production order 2 was not found.'));
+
+      const succeeded = await store.removeOrder(2);
+
+      expect(succeeded).toBe(false);
+      expect(store.error).toBe('Production order 2 was not found.');
+      expect(ordersApi.listOrders).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  describe('messages', () => {
+    it('clears the notice and the action error on request', async () => {
+      const store = useOrdersStore();
+      vi.mocked(ordersApi.createOrder).mockResolvedValueOnce({ id: 1, order_number: 'PO-1' });
+      await store.addOrder({});
+      vi.mocked(ordersApi.deleteOrder).mockRejectedValueOnce(apiError(500, 'Boom'));
+      await store.removeOrder(1);
+
+      store.clearNotice();
+      store.clearError();
+
+      expect(store.notice).toBeNull();
+      expect(store.error).toBeNull();
+    });
+  });
+
+  describe('reset (on sign-out)', () => {
+    it('forgets the loaded orders, filters, and messages', async () => {
+      const store = useOrdersStore();
+      vi.mocked(ordersApi.listOrders).mockResolvedValue(buildListResult(['PO-1', 'PO-2'], { totalPages: 3 }));
+      await store.setStatuses(['pending']);
+      vi.mocked(ordersApi.deleteOrder).mockRejectedValueOnce(apiError(500, 'Boom'));
+      await store.removeOrder(1);
+
+      store.reset();
+
+      expect(store.orders).toEqual([]);
+      expect(store.summary.total).toBe(0);
+      expect(store.pagination).toEqual({ page: 1, pageSize: 25, totalItems: 0, totalPages: 1 });
+      expect(store.filters.statuses).toEqual([]);
+      expect(store.error).toBeNull();
+      expect(store.loadError).toBeNull();
+      expect(store.notice).toBeNull();
+      expect(store.loading).toBe(false);
+    });
+
+    it('drops a response that arrives after the reset', async () => {
+      const store = useOrdersStore();
+      const pending = createDeferred();
+      vi.mocked(ordersApi.listOrders).mockReturnValueOnce(pending.promise);
+      const load = store.loadOrders();
+
+      store.reset();
+      pending.resolve(buildListResult(['PO-LATE']));
+      await load;
+
+      expect(store.orders).toEqual([]);
+      expect(store.loading).toBe(false);
+    });
+
+    it('ignores a status change that finishes after the reset', async () => {
+      const store = useOrdersStore();
+      const pending = createDeferred();
+      vi.mocked(ordersApi.updateOrderStatus).mockReturnValueOnce(pending.promise);
+      const change = store.changeOrderStatus(1, 'in_progress');
+
+      store.reset();
+      pending.resolve({ id: 1, order_number: 'PO-OLD', status: 'in_progress' });
+      await change;
+
+      expect(store.notice).toBeNull();
+      expect(store.updatingIds).toEqual([]);
+      expect(ordersApi.listOrders).not.toHaveBeenCalled();
+    });
+
+    it('ignores a failed delete that finishes after the reset', async () => {
+      const store = useOrdersStore();
+      const pending = createDeferred();
+      vi.mocked(ordersApi.deleteOrder).mockReturnValueOnce(pending.promise);
+      const removal = store.removeOrder(1);
+
+      store.reset();
+      pending.reject(apiError(404, 'Production order 1 was not found.'));
+
+      await expect(removal).resolves.toBe(false);
+      expect(store.error).toBeNull();
+      expect(ordersApi.listOrders).not.toHaveBeenCalled();
+    });
+
+    it('ignores a create that finishes after the reset, without touching the next session', async () => {
+      const store = useOrdersStore();
+      const stale = createDeferred();
+      vi.mocked(ordersApi.createOrder)
+        .mockReturnValueOnce(stale.promise)
+        .mockReturnValueOnce(createDeferred().promise);
+      const staleCreate = store.addOrder({ product_name: 'Old session' });
+      store.reset();
+      store.addOrder({ product_name: 'New session' });
+
+      stale.reject(apiError(401, 'Your session has expired. Please sign in again.'));
+
+      await expect(staleCreate).resolves.toBeNull();
+      expect(store.submitting).toBe(true);
+      expect(store.error).toBeNull();
+      expect(store.notice).toBeNull();
+    });
+
+    it('cancels a search that is still waiting to run', async () => {
+      vi.useFakeTimers();
+      const store = useOrdersStore();
+      store.setSearch('gear');
+
+      store.reset();
+      await vi.runAllTimersAsync();
+
+      expect(ordersApi.listOrders).not.toHaveBeenCalled();
+      expect(store.filters.search).toBe('');
     });
   });
 });

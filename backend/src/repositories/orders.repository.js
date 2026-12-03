@@ -4,6 +4,11 @@ function normalizeRow(row) {
   return row ? { ...row } : null;
 }
 
+/** Escapes LIKE wildcards so search text is matched literally (paired with ESCAPE '\'). */
+function escapeLikePattern(value) {
+  return value.replace(/[\\%_]/g, (char) => `\\${char}`);
+}
+
 /**
  * SQLite data access layer for production_orders.
  */
@@ -31,9 +36,9 @@ export function createOrdersRepository(db) {
 
     if (filters.search) {
       clauses.push(
-        '(LOWER(order_number) LIKE LOWER(?) OR LOWER(product_name) LIKE LOWER(?) OR LOWER(sku) LIKE LOWER(?) OR LOWER(workstation) LIKE LOWER(?))',
+        "(LOWER(order_number) LIKE LOWER(?) ESCAPE '\\' OR LOWER(product_name) LIKE LOWER(?) ESCAPE '\\' OR LOWER(sku) LIKE LOWER(?) ESCAPE '\\' OR LOWER(workstation) LIKE LOWER(?) ESCAPE '\\')",
       );
-      const pattern = `%${filters.search}%`;
+      const pattern = `%${escapeLikePattern(filters.search)}%`;
       params.push(pattern, pattern, pattern, pattern);
     }
 
@@ -50,9 +55,11 @@ export function createOrdersRepository(db) {
     return normalizeRow(row);
   }
 
+  // Order numbers are stored uppercase (validation and the service normalize them),
+  // so an exact match can use the UNIQUE index instead of scanning the table.
   function findByOrderNumber(orderNumber) {
     const row = db
-      .prepare('SELECT * FROM production_orders WHERE UPPER(order_number) = UPPER(?)')
+      .prepare('SELECT * FROM production_orders WHERE order_number = ?')
       .get(orderNumber);
     return normalizeRow(row);
   }
@@ -101,8 +108,15 @@ export function createOrdersRepository(db) {
     return findById(Number(result.lastInsertRowid));
   }
 
+  /**
+   * Writes the given columns of one order in a single UPDATE, so a status change and
+   * field edits sent together are applied together. Columns not listed are ignored.
+   */
   function update(id, fields, updatedAt = new Date().toISOString()) {
     const allowedColumns = [
+      'status',
+      'started_at',
+      'completed_at',
       'product_name',
       'sku',
       'quantity',
@@ -136,19 +150,6 @@ export function createOrdersRepository(db) {
     return findById(id);
   }
 
-  function updateStatus(id, { status, started_at, completed_at, updated_at }) {
-    db.prepare(`
-      UPDATE production_orders
-      SET status = ?,
-          started_at = ?,
-          completed_at = ?,
-          updated_at = ?
-      WHERE id = ?
-    `).run(status, started_at, completed_at, updated_at ?? new Date().toISOString(), id);
-
-    return findById(id);
-  }
-
   function remove(id) {
     const result = db.prepare('DELETE FROM production_orders WHERE id = ?').run(id);
     return Number(result.changes) > 0;
@@ -161,7 +162,6 @@ export function createOrdersRepository(db) {
     getNextSequenceHint,
     create,
     update,
-    updateStatus,
     remove,
   };
 }

@@ -1,24 +1,60 @@
 import 'dotenv/config';
+import { ConfigError, loadConfig } from './config/env.js';
 import { createDatabase } from './config/database.js';
 import { seedOrders } from './db/seed.js';
+import { createUsersRepository } from './repositories/users.repository.js';
+import { createAuthService } from './services/auth.service.js';
 import { createApp } from './app.js';
 
-const PORT = Number(process.env.PORT || 3001);
-const SEED_ON_EMPTY = process.env.SEED_ON_EMPTY !== 'false';
+function loadConfigOrExit() {
+  try {
+    return loadConfig();
+  } catch (error) {
+    if (error instanceof ConfigError) {
+      console.error(`${error.message}\nSee backend/.env.example and the README's Configuration section.`);
+      process.exit(1);
+    }
+    throw error;
+  }
+}
 
-const db = createDatabase(process.env.DB_PATH);
+/** Creates the sign-in account named in AUTH_USERNAME / AUTH_PASSWORD, or updates its password. */
+async function prepareSignIn(authService, bootstrapUser) {
+  if (bootstrapUser) {
+    const result = await authService.ensureUser(bootstrapUser);
+    console.log(`Sign-in account "${bootstrapUser.username}": ${result}.`);
+  } else if (!authService.hasUsers()) {
+    console.warn('No sign-in accounts exist, so nobody can sign in. Set AUTH_USERNAME and AUTH_PASSWORD.');
+  }
+}
 
-if (SEED_ON_EMPTY) {
+const config = loadConfigOrExit();
+const db = createDatabase(config.dbPath);
+
+if (config.seedOnEmpty) {
   const { inserted } = seedOrders(db, { reset: false });
   if (inserted > 0) {
     console.log(`Initialized empty database with ${inserted} sample production orders.`);
   }
 }
 
-const app = createApp({ db });
+const authService = createAuthService({
+  usersRepository: createUsersRepository(db),
+  jwtSecret: config.auth.jwtSecret,
+  tokenTtlSeconds: config.auth.tokenTtlSeconds,
+  bcryptRounds: config.auth.bcryptRounds,
+});
+await prepareSignIn(authService, config.auth.bootstrapUser);
 
-const server = app.listen(PORT, () => {
-  console.log(`Production Order API listening on http://localhost:${PORT}`);
+const app = createApp({
+  db,
+  authService,
+  corsOrigins: config.corsOrigins,
+  trustProxy: config.trustProxy,
+});
+
+const server = app.listen(config.port, () => {
+  console.log(`Production Order API listening on http://localhost:${config.port}`);
 });
 
 function shutdown(signal) {

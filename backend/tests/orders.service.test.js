@@ -182,6 +182,21 @@ describe('Orders Service & Domain Rules', () => {
     expect(() => service.updateOrder(order.id, { quantity: 99 })).toThrow(ConflictError);
   });
 
+  it('skips auto-generated order numbers that are already taken', () => {
+    // The first row gets id 1, so the next generated candidate is PO-2026-1002 - already used here.
+    service.createOrder(buildOrderPayload({ order_number: 'PO-2026-1002' }));
+
+    const generated = service.createOrder(buildOrderPayload());
+
+    expect(generated.order_number).toBe('PO-2026-1003');
+  });
+
+  it('stores explicit order numbers in uppercase', () => {
+    const created = service.createOrder(buildOrderPayload({ order_number: 'po-mixed-7' }));
+
+    expect(created.order_number).toBe('PO-MIXED-7');
+  });
+
   it('throws NotFoundError when accessing or deleting non-existent orders', () => {
     expect(() => service.getOrderById(999)).toThrow(NotFoundError);
     expect(() => service.deleteOrder(999)).toThrow(NotFoundError);

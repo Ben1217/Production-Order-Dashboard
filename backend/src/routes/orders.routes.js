@@ -1,10 +1,5 @@
 import { Router } from 'express';
-
-function asyncHandler(fn) {
-  return (req, res, next) => {
-    Promise.resolve(fn(req, res, next)).catch(next);
-  };
-}
+import { asyncHandler } from '../middleware/asyncHandler.js';
 
 export function createOrdersRouter(ordersController) {
   const router = Router();

@@ -1,7 +1,10 @@
 import 'dotenv/config';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { parseArgs } from 'node:util';
 import { createDatabase } from '../config/database.js';
+
+export const MAX_BULK_ORDERS = 100_000;
 
 function isoDateOffset(daysFromToday, baseDate = new Date()) {
   const d = new Date(Date.UTC(
@@ -138,14 +141,82 @@ export function buildSeedOrders(referenceDate = new Date()) {
   ];
 }
 
-/**
- * Inserts sample production orders idempotently.
- */
-export function seedOrders(db, { reset = false, referenceDate = new Date() } = {}) {
-  if (reset) {
-    db.exec('DELETE FROM production_orders;');
-  }
+const BULK_PRODUCTS = Object.freeze([
+  { name: 'CNC Aluminum Motor Housing', skuPrefix: 'CNC' },
+  { name: 'Precision Servo Drive Shaft', skuPrefix: 'TRN' },
+  { name: 'Industrial PCB Control Carrier', skuPrefix: 'SMT' },
+  { name: 'Hydraulic Manifold Block', skuPrefix: 'HYD' },
+  { name: 'Stainless Gearbox Flange', skuPrefix: 'MLD' },
+  { name: 'Optical Sensor Bracket Kit', skuPrefix: 'ASM' },
+  { name: 'Powder-Coated Enclosure Lid', skuPrefix: 'FIN' },
+  { name: 'Thermal Copper Heat Spreader', skuPrefix: 'THM' },
+]);
 
+const BULK_WORKSTATIONS = Object.freeze([
+  'Line A - 5-Axis CNC',
+  'Line B - Swiss Lathe',
+  'Line C - Stamping',
+  'SMT Line 1',
+  'Assembly Bay 1',
+  'Assembly Bay 2',
+  'Finishing Cell 3',
+]);
+
+// Weighted cycles so the board looks like a real queue: mostly normal/pending work.
+const BULK_TIERS = Object.freeze(['normal', 'high', 'low', 'urgent', 'normal']);
+const BULK_STATUSES = Object.freeze([
+  'pending',
+  'in_progress',
+  'pending',
+  'on_hold',
+  'completed',
+  'pending',
+  'in_progress',
+  'cancelled',
+  'completed',
+]);
+
+const STARTED_STATUSES = new Set(['in_progress', 'on_hold', 'completed']);
+
+/**
+ * Builds `count` deterministic synthetic orders for load and pagination testing.
+ * Due dates range from 10 days overdue to 34 days out; lifecycle timestamps match the status.
+ *
+ * @param {number} count
+ * @param {Date} [referenceDate]
+ */
+export function buildBulkOrders(count, referenceDate = new Date()) {
+  return Array.from({ length: count }, (_, index) => {
+    const product = BULK_PRODUCTS[index % BULK_PRODUCTS.length];
+    const status = BULK_STATUSES[index % BULK_STATUSES.length];
+
+    return {
+      order_number: `PO-BULK-${String(index + 1).padStart(6, '0')}`,
+      product_name: product.name,
+      sku: `SKU-${product.skuPrefix}-${100 + (index % 900)}`,
+      quantity: 10 + ((index * 37) % 990),
+      workstation: BULK_WORKSTATIONS[index % BULK_WORKSTATIONS.length],
+      priority_tier: BULK_TIERS[index % BULK_TIERS.length],
+      status,
+      due_date: isoDateOffset(((index * 13) % 45) - 10, referenceDate),
+      notes: index % 4 === 0 ? 'Synthetic load-test order.' : '',
+      started_at: STARTED_STATUSES.has(status)
+        ? isoTimestampOffset(-(24 + (index % 72)), referenceDate)
+        : null,
+      completed_at: status === 'completed' ? isoTimestampOffset(-(index % 24), referenceDate) : null,
+    };
+  });
+}
+
+/**
+ * Inserts the sample orders (or `count` synthetic orders) in one transaction.
+ * Skips when orders already exist unless `reset` is set; a reset is part of the same
+ * transaction, so a failed seed never leaves the table empty.
+ *
+ * @param {import('node:sqlite').DatabaseSync} db
+ * @param {{ reset?: boolean, referenceDate?: Date, count?: number }} [options]
+ */
+export function seedOrders(db, { reset = false, referenceDate = new Date(), count } = {}) {
   const countRow = db.prepare('SELECT COUNT(*) AS count FROM production_orders').get();
   if (!reset && Number(countRow.count) > 0) {
     return { inserted: 0, skipped: true };
@@ -167,11 +238,15 @@ export function seedOrders(db, { reset = false, referenceDate = new Date() } = {
     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `);
 
-  const rows = buildSeedOrders(referenceDate);
+  const rows =
+    count === undefined ? buildSeedOrders(referenceDate) : buildBulkOrders(count, referenceDate);
   let inserted = 0;
 
   db.exec('BEGIN;');
   try {
+    if (reset) {
+      db.exec('DELETE FROM production_orders;');
+    }
     for (const row of rows) {
       const result = insertStmt.run(
         row.order_number,
@@ -197,14 +272,48 @@ export function seedOrders(db, { reset = false, referenceDate = new Date() } = {
   return { inserted, skipped: false };
 }
 
-const isDirectExecution =
-  process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === import.meta.url;
+/**
+ * Parses the seed CLI flags `--reset` and `--bulk=<count>`.
+ *
+ * @param {string[]} argv
+ * @returns {{ reset: boolean, count: number | undefined }}
+ */
+export function parseSeedArgs(argv) {
+  const { values } = parseArgs({
+    args: argv,
+    options: {
+      reset: { type: 'boolean', default: false },
+      bulk: { type: 'string' },
+    },
+    strict: true,
+    allowPositionals: false,
+  });
 
-if (isDirectExecution) {
-  const reset = process.argv.includes('--reset');
+  if (values.bulk === undefined) {
+    return { reset: values.reset, count: undefined };
+  }
+
+  const count = Number(values.bulk);
+  if (!/^\d+$/.test(values.bulk) || count < 1 || count > MAX_BULK_ORDERS) {
+    throw new Error(`--bulk must be a whole number from 1 to ${MAX_BULK_ORDERS}.`);
+  }
+
+  return { reset: values.reset, count };
+}
+
+function runCli() {
+  let options;
+  try {
+    options = parseSeedArgs(process.argv.slice(2));
+  } catch (err) {
+    console.error(err.message);
+    process.exitCode = 1;
+    return;
+  }
+
   const db = createDatabase(process.env.DB_PATH);
   try {
-    const result = seedOrders(db, { reset });
+    const result = seedOrders(db, options);
     if (result.skipped) {
       console.log('Database already contains orders; skipping seed (pass --reset to reseed).');
     } else {
@@ -213,4 +322,11 @@ if (isDirectExecution) {
   } finally {
     db.close();
   }
+}
+
+const isDirectExecution =
+  process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === import.meta.url;
+
+if (isDirectExecution) {
+  runCli();
 }

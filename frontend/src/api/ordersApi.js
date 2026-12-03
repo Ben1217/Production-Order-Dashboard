@@ -1,46 +1,14 @@
-const API_BASE_URL = (import.meta.env?.VITE_API_BASE_URL || '/api').replace(/\/$/, '');
+import { request } from './httpClient.js';
 
-export class ApiError extends Error {
-  constructor(message, { status = 500, code = 'API_ERROR', details = null } = {}) {
-    super(message);
-    this.name = 'ApiError';
-    this.status = status;
-    this.code = code;
-    this.details = details;
-  }
-}
+export { ApiError } from './httpClient.js';
 
-async function request(path, options = {}) {
-  const response = await fetch(`${API_BASE_URL}${path}`, {
-    headers: {
-      'Content-Type': 'application/json',
-      ...(options.headers || {}),
-    },
-    ...options,
-  });
-
-  if (response.status === 204) {
-    return null;
-  }
-
-  let payload = null;
-  const contentType = response.headers.get('content-type') || '';
-  if (contentType.includes('application/json')) {
-    payload = await response.json();
-  }
-
-  if (!response.ok) {
-    const errBody = payload?.error;
-    throw new ApiError(errBody?.message || `Request failed with status ${response.status}`, {
-      status: response.status,
-      code: errBody?.code || 'HTTP_ERROR',
-      details: errBody?.details ?? null,
-    });
-  }
-
-  return payload;
-}
-
+/**
+ * @param {{
+ *   statuses?: string[], priority_tier?: string, workstation?: string, search?: string,
+ *   sortBy?: string, sortDir?: string, page?: number, pageSize?: number
+ * }} filters
+ * @returns {Promise<{ orders: object[], summary: object, pagination: object }>}
+ */
 export async function listOrders(filters = {}) {
   const params = new URLSearchParams();
 
@@ -63,37 +31,31 @@ export async function listOrders(filters = {}) {
   if (filters.sortDir) {
     params.set('sortDir', filters.sortDir);
   }
+  if (filters.page) {
+    params.set('page', String(filters.page));
+  }
+  if (filters.pageSize) {
+    params.set('pageSize', String(filters.pageSize));
+  }
 
   const query = params.toString();
   return request(`/orders${query ? `?${query}` : ''}`);
 }
 
 export async function createOrder(orderPayload) {
-  const data = await request('/orders', {
-    method: 'POST',
-    body: JSON.stringify(orderPayload),
-  });
+  const data = await request('/orders', { method: 'POST', json: orderPayload });
   return data.order;
 }
 
-export async function updateOrder(id, orderPayload) {
-  const data = await request(`/orders/${id}`, {
-    method: 'PATCH',
-    body: JSON.stringify(orderPayload),
-  });
-  return data.order;
-}
-
-export async function transitionOrderStatus(id, status) {
-  const data = await request(`/orders/${id}/status`, {
-    method: 'PATCH',
-    body: JSON.stringify({ status }),
-  });
+/**
+ * Moves an order to another status with PATCH /api/orders/:id. The server checks that
+ * the move is allowed and recomputes the priority score.
+ */
+export async function updateOrderStatus(id, status) {
+  const data = await request(`/orders/${id}`, { method: 'PATCH', json: { status } });
   return data.order;
 }
 
 export async function deleteOrder(id) {
-  await request(`/orders/${id}`, {
-    method: 'DELETE',
-  });
+  await request(`/orders/${id}`, { method: 'DELETE' });
 }

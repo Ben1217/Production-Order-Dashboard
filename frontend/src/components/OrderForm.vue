@@ -1,19 +1,29 @@
 <script setup>
-import { reactive, ref } from 'vue';
+import { computed, nextTick, reactive, ref, useId, watch } from 'vue';
+import { ORDER_FIELD_RULES as RULES } from '../constants/orderFieldRules.js';
+import { DEFAULT_PRIORITY_TIER, PRIORITY_TIER_OPTIONS } from '../constants/priorityTiers.js';
+import {
+  ORDER_FORM_FIELDS,
+  addDaysUtcIso,
+  buildOrderPayload,
+  isPastDueDate,
+  mapServerErrorToFields,
+  validateOrderForm,
+} from '../utils/orderForm.js';
 
-defineProps({
+const props = defineProps({
   submitting: {
     type: Boolean,
     default: false,
   },
+  /** The API error from the last create attempt; its messages are shown beside the fields. */
+  serverError: {
+    type: Object,
+    default: null,
+  },
 });
 
 const emit = defineEmits(['create']);
-
-function defaultDueDate(daysAhead = 3) {
-  const d = new Date(Date.now() + daysAhead * 86_400_000);
-  return d.toISOString().slice(0, 10);
-}
 
 const WORKSTATION_SUGGESTIONS = [
   'Line A - 5-Axis CNC',
@@ -24,169 +34,311 @@ const WORKSTATION_SUGGESTIONS = [
   'Assembly Bay 2',
   'Finishing Cell 3',
 ];
+const DEFAULT_QUANTITY = 50;
+const DEFAULT_LEAD_TIME_DAYS = 3;
 
-const form = reactive({
-  order_number: '',
-  product_name: '',
-  sku: '',
-  quantity: 50,
-  workstation: 'Line A - 5-Axis CNC',
-  priority_tier: 'normal',
-  due_date: defaultDueDate(3),
-  notes: '',
-});
+function createInitialForm() {
+  return {
+    order_number: '',
+    product_name: '',
+    sku: '',
+    quantity: DEFAULT_QUANTITY,
+    // Optional: left blank so an order is never assigned to a station nobody chose.
+    workstation: '',
+    priority_tier: DEFAULT_PRIORITY_TIER,
+    due_date: addDaysUtcIso(DEFAULT_LEAD_TIME_DAYS),
+    notes: '',
+  };
+}
 
-const validationError = ref('');
+const idPrefix = useId();
+const headingId = `${idPrefix}-heading`;
+const ids = Object.fromEntries(ORDER_FORM_FIELDS.map((field) => [field, `${idPrefix}-${field}`]));
+const workstationListId = `${idPrefix}-workstations`;
+const orderNumberHintId = `${idPrefix}-order-number-hint`;
+const dueDateHintId = `${idPrefix}-due-date-hint`;
+const notesCountId = `${idPrefix}-notes-count`;
 
-function resetForm() {
-  form.order_number = '';
-  form.product_name = '';
-  form.sku = '';
-  form.quantity = 50;
-  form.workstation = 'Line A - 5-Axis CNC';
-  form.priority_tier = 'normal';
-  form.due_date = defaultDueDate(3);
-  form.notes = '';
-  validationError.value = '';
+const formRef = ref(null);
+const form = reactive(createInitialForm());
+const fieldErrors = ref({});
+const formError = ref('');
+
+const dueDateIsPast = computed(() => isPastDueDate(form.due_date));
+
+function errorId(field) {
+  return `${ids[field]}-error`;
+}
+
+/** aria-describedby value: optional hint ids, then the field's error message if it has one. */
+function describedBy(field, ...hintIds) {
+  const parts = [...hintIds, fieldErrors.value[field] ? errorId(field) : null].filter(Boolean);
+  return parts.length > 0 ? parts.join(' ') : undefined;
+}
+
+function invalidAttr(field) {
+  return fieldErrors.value[field] ? 'true' : undefined;
+}
+
+function clearFieldError(field) {
+  if (!fieldErrors.value[field]) return;
+  fieldErrors.value = Object.fromEntries(
+    Object.entries(fieldErrors.value).filter(([key]) => key !== field),
+  );
+}
+
+function focusField(field) {
+  formRef.value?.elements.namedItem(field)?.focus();
+}
+
+async function focusFirstInvalidField() {
+  const firstInvalid = ORDER_FORM_FIELDS.find((field) => fieldErrors.value[field]);
+  if (!firstInvalid) return;
+  await nextTick();
+  focusField(firstInvalid);
+}
+
+function focusFirstField() {
+  focusField(ORDER_FORM_FIELDS[0]);
+}
+
+function reset() {
+  Object.assign(form, createInitialForm());
+  fieldErrors.value = {};
+  formError.value = '';
+}
+
+function handleClear() {
+  reset();
+  focusFirstField();
 }
 
 function handleSubmit() {
-  validationError.value = '';
-
-  if (form.product_name.trim().length < 2) {
-    validationError.value = 'Product name must be at least 2 characters.';
+  formError.value = '';
+  fieldErrors.value = validateOrderForm(form);
+  if (Object.keys(fieldErrors.value).length > 0) {
+    focusFirstInvalidField();
     return;
   }
-  if (form.sku.trim().length < 2) {
-    validationError.value = 'SKU must be at least 2 characters.';
-    return;
-  }
-  const qty = Number(form.quantity);
-  if (!Number.isInteger(qty) || qty < 1) {
-    validationError.value = 'Quantity must be a positive whole number.';
-    return;
-  }
-  if (!form.due_date) {
-    validationError.value = 'Please choose a due date.';
-    return;
-  }
-
-  const payload = {
-    product_name: form.product_name.trim(),
-    sku: form.sku.trim().toUpperCase(),
-    quantity: qty,
-    workstation: form.workstation.trim(),
-    priority_tier: form.priority_tier,
-    due_date: form.due_date,
-    notes: form.notes.trim(),
-  };
-
-  if (form.order_number.trim()) {
-    payload.order_number = form.order_number.trim().toUpperCase();
-  }
-
-  emit('create', payload, resetForm);
+  emit('create', buildOrderPayload(form));
 }
+
+watch(
+  () => props.serverError,
+  (error) => {
+    if (!error) return;
+    const mapped = mapServerErrorToFields(error);
+    fieldErrors.value = mapped.fieldErrors;
+    formError.value = mapped.formError ?? '';
+    focusFirstInvalidField();
+  },
+);
+
+defineExpose({ reset, focusFirstField });
 </script>
 
 <template>
-  <section class="order-form-card">
+  <section class="order-form-card" :aria-labelledby="headingId">
     <div class="order-form-card__header">
-      <h2>New Production Order</h2>
-      <p>Schedule a work order onto the shop-floor queue.</p>
+      <h2 :id="headingId">New production order</h2>
+      <p>
+        Schedule a work order onto the shop-floor queue. Required fields are marked
+        <span class="required-mark">*</span>.
+      </p>
     </div>
 
-    <form class="order-form" @submit.prevent="handleSubmit" novalidate>
-      <div v-if="validationError" class="form-alert" role="alert">
-        {{ validationError }}
+    <form ref="formRef" class="order-form" novalidate @submit.prevent="handleSubmit">
+      <div v-if="formError" class="form-alert" role="alert" data-testid="form-error">
+        {{ formError }}
       </div>
 
       <div class="form-grid">
-        <label class="field">
-          <span>Product Name *</span>
+        <div class="field">
+          <label :for="ids.product_name">
+            Product name <span class="required-mark" aria-hidden="true">*</span>
+          </label>
           <input
+            :id="ids.product_name"
             v-model="form.product_name"
+            name="product_name"
             type="text"
+            autocomplete="off"
+            required
+            :maxlength="RULES.productName.max"
+            :aria-invalid="invalidAttr('product_name')"
+            :aria-describedby="describedBy('product_name')"
             placeholder="e.g. CNC Aluminum Housing"
-            required
+            @input="clearFieldError('product_name')"
           />
-        </label>
+          <p v-if="fieldErrors.product_name" :id="errorId('product_name')" class="field-error">
+            {{ fieldErrors.product_name }}
+          </p>
+        </div>
 
-        <label class="field">
-          <span>SKU *</span>
+        <div class="field">
+          <label :for="ids.sku">SKU</label>
           <input
+            :id="ids.sku"
             v-model="form.sku"
+            name="sku"
             type="text"
+            class="input--code"
+            autocomplete="off"
+            :maxlength="RULES.sku.max"
+            :aria-invalid="invalidAttr('sku')"
+            :aria-describedby="describedBy('sku')"
             placeholder="e.g. SKU-CNC-402"
-            required
+            @input="clearFieldError('sku')"
           />
-        </label>
+          <p v-if="fieldErrors.sku" :id="errorId('sku')" class="field-error">
+            {{ fieldErrors.sku }}
+          </p>
+        </div>
 
-        <label class="field">
-          <span>Order # (Optional)</span>
+        <div class="field">
+          <label :for="ids.order_number">Order number</label>
           <input
+            :id="ids.order_number"
             v-model="form.order_number"
+            name="order_number"
             type="text"
-            placeholder="Auto-generated if blank"
+            class="input--code"
+            autocomplete="off"
+            :maxlength="RULES.orderNumber.max"
+            :aria-invalid="invalidAttr('order_number')"
+            :aria-describedby="describedBy('order_number', orderNumberHintId)"
+            placeholder="e.g. PO-2026-2001"
+            @input="clearFieldError('order_number')"
           />
-        </label>
+          <p :id="orderNumberHintId" class="field-hint">Optional. Leave blank to generate one.</p>
+          <p v-if="fieldErrors.order_number" :id="errorId('order_number')" class="field-error">
+            {{ fieldErrors.order_number }}
+          </p>
+        </div>
 
-        <label class="field">
-          <span>Quantity *</span>
+        <div class="field">
+          <label :for="ids.quantity">
+            Quantity <span class="required-mark" aria-hidden="true">*</span>
+          </label>
           <input
+            :id="ids.quantity"
             v-model.number="form.quantity"
+            name="quantity"
             type="number"
-            min="1"
+            inputmode="numeric"
+            required
             step="1"
-            required
+            :min="RULES.quantity.min"
+            :max="RULES.quantity.max"
+            :aria-invalid="invalidAttr('quantity')"
+            :aria-describedby="describedBy('quantity')"
+            @input="clearFieldError('quantity')"
           />
-        </label>
+          <p v-if="fieldErrors.quantity" :id="errorId('quantity')" class="field-error">
+            {{ fieldErrors.quantity }}
+          </p>
+        </div>
 
-        <label class="field">
-          <span>Workstation *</span>
+        <div class="field">
+          <label :for="ids.workstation">Workstation</label>
           <input
+            :id="ids.workstation"
             v-model="form.workstation"
+            name="workstation"
             type="text"
-            list="workstation-options"
-            required
+            autocomplete="off"
+            :list="workstationListId"
+            placeholder="Choose or type a station"
+            :maxlength="RULES.workstation.max"
+            :aria-invalid="invalidAttr('workstation')"
+            :aria-describedby="describedBy('workstation')"
+            @input="clearFieldError('workstation')"
           />
-          <datalist id="workstation-options">
-            <option v-for="ws in WORKSTATION_SUGGESTIONS" :key="ws" :value="ws" />
+          <datalist :id="workstationListId">
+            <option v-for="workstation in WORKSTATION_SUGGESTIONS" :key="workstation" :value="workstation" />
           </datalist>
-        </label>
+          <p v-if="fieldErrors.workstation" :id="errorId('workstation')" class="field-error">
+            {{ fieldErrors.workstation }}
+          </p>
+        </div>
 
-        <label class="field">
-          <span>Priority Tier *</span>
-          <select v-model="form.priority_tier">
-            <option value="low">Low</option>
-            <option value="normal">Normal</option>
-            <option value="high">High</option>
-            <option value="urgent">Urgent</option>
+        <div class="field">
+          <label :for="ids.priority_tier">
+            Priority tier <span class="required-mark" aria-hidden="true">*</span>
+          </label>
+          <select
+            :id="ids.priority_tier"
+            v-model="form.priority_tier"
+            name="priority_tier"
+            required
+            :aria-invalid="invalidAttr('priority_tier')"
+            :aria-describedby="describedBy('priority_tier')"
+            @change="clearFieldError('priority_tier')"
+          >
+            <option v-for="tier in PRIORITY_TIER_OPTIONS" :key="tier.value" :value="tier.value">
+              {{ tier.label }}
+            </option>
           </select>
-        </label>
+          <p v-if="fieldErrors.priority_tier" :id="errorId('priority_tier')" class="field-error">
+            {{ fieldErrors.priority_tier }}
+          </p>
+        </div>
 
-        <label class="field">
-          <span>Due Date *</span>
-          <input v-model="form.due_date" type="date" required />
-        </label>
+        <div class="field">
+          <label :for="ids.due_date">
+            Due date <span class="required-mark" aria-hidden="true">*</span>
+          </label>
+          <input
+            :id="ids.due_date"
+            v-model="form.due_date"
+            name="due_date"
+            type="date"
+            required
+            :aria-invalid="invalidAttr('due_date')"
+            :aria-describedby="describedBy('due_date', dueDateIsPast ? dueDateHintId : null)"
+            @input="clearFieldError('due_date')"
+          />
+          <p
+            v-if="dueDateIsPast"
+            :id="dueDateHintId"
+            class="field-hint field-hint--warning"
+            data-testid="past-due-hint"
+          >
+            This date has passed, so the order will start out overdue.
+          </p>
+          <p v-if="fieldErrors.due_date" :id="errorId('due_date')" class="field-error">
+            {{ fieldErrors.due_date }}
+          </p>
+        </div>
 
-        <label class="field field--full">
-          <span>Shop-Floor Notes</span>
+        <div class="field field--full">
+          <label :for="ids.notes">Shop-floor notes</label>
           <textarea
+            :id="ids.notes"
             v-model="form.notes"
+            name="notes"
             rows="2"
-            maxlength="500"
+            :maxlength="RULES.notes.max"
+            :aria-invalid="invalidAttr('notes')"
+            :aria-describedby="describedBy('notes', notesCountId)"
             placeholder="Tooling, QA tolerance, or packaging instructions..."
+            @input="clearFieldError('notes')"
           ></textarea>
-        </label>
+          <p :id="notesCountId" class="field-hint">
+            {{ form.notes.length }} / {{ RULES.notes.max }} characters
+          </p>
+          <p v-if="fieldErrors.notes" :id="errorId('notes')" class="field-error">
+            {{ fieldErrors.notes }}
+          </p>
+        </div>
       </div>
 
       <div class="form-actions">
-        <button type="button" class="btn-secondary" :disabled="submitting" @click="resetForm">
+        <button type="button" class="btn-secondary" :disabled="submitting" @click="handleClear">
           Clear
         </button>
         <button type="submit" class="btn-primary" :disabled="submitting">
-          {{ submitting ? 'Creating...' : 'Create Order' }}
+          {{ submitting ? 'Creating...' : 'Create order' }}
         </button>
       </div>
     </form>
@@ -211,7 +363,7 @@ function handleSubmit() {
 .order-form-card__header p {
   margin: 0.25rem 0 1rem;
   font-size: 0.85rem;
-  color: #64748b;
+  color: #475569;
 }
 
 .form-alert {
@@ -226,7 +378,7 @@ function handleSubmit() {
 
 .form-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
   gap: 0.85rem;
 }
 
@@ -240,10 +392,14 @@ function handleSubmit() {
   grid-column: 1 / -1;
 }
 
-.field span {
+.field label {
   font-size: 0.78rem;
   font-weight: 600;
   color: #334155;
+}
+
+.required-mark {
+  color: #b91c1c;
 }
 
 .field input,
@@ -261,9 +417,41 @@ function handleSubmit() {
 .field input:focus,
 .field select:focus,
 .field textarea:focus {
-  outline: 2px solid #0284c7;
+  outline: 2px solid #0369a1;
   outline-offset: -1px;
-  border-color: #0284c7;
+  border-color: #0369a1;
+}
+
+.field [aria-invalid='true'] {
+  border-color: #dc2626;
+}
+
+.input--code {
+  text-transform: uppercase;
+}
+
+.input--code::placeholder {
+  text-transform: none;
+}
+
+.field-hint,
+.field-error {
+  margin: 0;
+  font-size: 0.76rem;
+}
+
+.field-hint {
+  color: #475569;
+}
+
+.field-hint--warning {
+  color: #b45309;
+  font-weight: 600;
+}
+
+.field-error {
+  color: #b91c1c;
+  font-weight: 600;
 }
 
 .form-actions {

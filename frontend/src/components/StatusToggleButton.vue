@@ -1,17 +1,28 @@
 <script setup>
 import { computed } from 'vue';
+import { findStatusOption } from '../constants/orderStatuses.js';
 
 const props = defineProps({
   orderId: {
     type: Number,
     required: true,
   },
+  orderNumber: {
+    type: String,
+    required: true,
+  },
   status: {
     type: String,
     required: true,
   },
+  /** From the API (`allowed_transitions`); the server owns the transition rules. */
   allowedTransitions: {
     type: Array,
+    default: () => [],
+  },
+  /** From the API (`primary_next_status`); null for completed and cancelled orders. */
+  primaryNextStatus: {
+    type: String,
     default: null,
   },
   disabled: {
@@ -22,40 +33,45 @@ const props = defineProps({
 
 const emit = defineEmits(['transition']);
 
-const FALLBACK_TRANSITIONS = {
-  pending: ['in_progress', 'on_hold', 'cancelled'],
-  in_progress: ['on_hold', 'completed', 'cancelled'],
-  on_hold: ['in_progress', 'cancelled'],
-  completed: [],
-  cancelled: [],
+const TERMINAL_LABELS = {
+  completed: 'Done',
+  cancelled: 'Cancelled',
 };
 
-const PRIMARY_ACTIONS = {
-  pending: { target: 'in_progress', label: 'Start', variant: 'start' },
-  in_progress: { target: 'completed', label: 'Complete', variant: 'complete' },
-  on_hold: { target: 'in_progress', label: 'Resume', variant: 'resume' },
-  completed: { target: null, label: 'Done', variant: 'terminal' },
-  cancelled: { target: null, label: 'Cancelled', variant: 'terminal' },
-};
-
-const allowed = computed(() => {
-  if (Array.isArray(props.allowedTransitions)) {
-    return props.allowedTransitions;
-  }
-  return FALLBACK_TRANSITIONS[props.status] || [];
-});
+function primaryLabelFor(status, target) {
+  if (target === 'in_progress') return status === 'on_hold' ? 'Resume' : 'Start';
+  if (target === 'completed') return 'Complete';
+  return findStatusOption(target)?.label ?? target;
+}
 
 const primaryAction = computed(() => {
-  return PRIMARY_ACTIONS[props.status] || { target: null, label: 'Closed', variant: 'terminal' };
+  const target = props.primaryNextStatus;
+  if (!target) {
+    return { target: null, label: TERMINAL_LABELS[props.status] ?? 'Closed', variant: 'terminal' };
+  }
+  return {
+    target,
+    label: primaryLabelFor(props.status, target),
+    variant: target === 'completed' ? 'complete' : 'start',
+  };
 });
 
-const canHold = computed(() => allowed.value.includes('on_hold'));
-const canCancel = computed(() => allowed.value.includes('cancelled'));
+const canHold = computed(() => props.allowedTransitions.includes('on_hold'));
+const canCancel = computed(() => props.allowedTransitions.includes('cancelled'));
 const isTerminal = computed(() => primaryAction.value.target === null);
 
 function triggerTransition(nextStatus) {
   if (props.disabled || !nextStatus) return;
   emit('transition', { id: props.orderId, status: nextStatus });
+}
+
+function confirmCancel() {
+  const confirmed = window.confirm(
+    `Cancel order ${props.orderNumber}? A cancelled order cannot be reopened.`,
+  );
+  if (confirmed) {
+    triggerTransition('cancelled');
+  }
 }
 </script>
 
@@ -66,6 +82,7 @@ function triggerTransition(nextStatus) {
       class="toggle-btn"
       :class="`toggle-btn--${primaryAction.variant}`"
       data-testid="primary-status-btn"
+      :aria-label="isTerminal ? undefined : `${primaryAction.label} order ${orderNumber}`"
       :disabled="disabled || isTerminal"
       @click="triggerTransition(primaryAction.target)"
     >
@@ -77,8 +94,9 @@ function triggerTransition(nextStatus) {
       type="button"
       class="toggle-btn toggle-btn--hold"
       data-testid="hold-status-btn"
+      :aria-label="`Hold order ${orderNumber}`"
       :disabled="disabled"
-      title="Put order on hold"
+      title="Put this order on hold"
       @click="triggerTransition('on_hold')"
     >
       Hold
@@ -89,9 +107,10 @@ function triggerTransition(nextStatus) {
       type="button"
       class="toggle-btn toggle-btn--cancel"
       data-testid="cancel-status-btn"
+      :aria-label="`Cancel order ${orderNumber}`"
       :disabled="disabled"
-      title="Cancel order"
-      @click="triggerTransition('cancelled')"
+      title="Cancel this order"
+      @click="confirmCancel"
     >
       Cancel
     </button>
@@ -121,24 +140,23 @@ function triggerTransition(nextStatus) {
   cursor: not-allowed;
 }
 
-.toggle-btn--start,
-.toggle-btn--resume {
-  background-color: #0284c7;
+/* White text on these backgrounds meets the WCAG AA 4.5:1 contrast ratio. */
+.toggle-btn--start {
+  background-color: #0369a1;
   color: #ffffff;
 }
 
-.toggle-btn--start:hover:not(:disabled),
-.toggle-btn--resume:hover:not(:disabled) {
-  background-color: #0369a1;
+.toggle-btn--start:hover:not(:disabled) {
+  background-color: #075985;
 }
 
 .toggle-btn--complete {
-  background-color: #059669;
+  background-color: #047857;
   color: #ffffff;
 }
 
 .toggle-btn--complete:hover:not(:disabled) {
-  background-color: #047857;
+  background-color: #065f46;
 }
 
 .toggle-btn--hold {

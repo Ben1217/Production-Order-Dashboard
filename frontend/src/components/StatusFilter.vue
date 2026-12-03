@@ -171,7 +171,7 @@ onBeforeUnmount(() => {
           />
           <StatusBadge :status="option.value" />
           <span class="status-filter__count">
-            {{ countFor(option.value) }}<span class="sr-only">{{
+            {{ countFor(option.value).toLocaleString('en-US') }}<span class="sr-only">{{
               countFor(option.value) === 1 ? ' order' : ' orders'
             }}</span>
           </span>
@@ -253,7 +253,7 @@ onBeforeUnmount(() => {
   font-family: inherit;
   font-size: 0.8rem;
   font-weight: 600;
-  color: #0284c7;
+  color: #0369a1;
   cursor: pointer;
 }
 
