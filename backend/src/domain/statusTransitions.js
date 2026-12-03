@@ -53,6 +53,27 @@ export function isTerminalStatus(status) {
   return TERMINAL_STATUSES.has(status);
 }
 
+export const STATUS_FILTER_ALL = 'all';
+
+/**
+ * Normalizes a status filter into the de-duplicated list of statuses to match.
+ * Accepts a single status, a list of statuses, 'all', or nothing.
+ * An empty list means "do not filter by status"; 'all' anywhere in the input wins.
+ *
+ * @param {string | string[] | undefined | null} statusFilter
+ * @returns {string[]}
+ */
+export function toStatusFilterList(statusFilter) {
+  const values = Array.isArray(statusFilter) ? statusFilter : [statusFilter];
+  const statuses = values.filter((status) => typeof status === 'string' && status !== '');
+
+  if (statuses.includes(STATUS_FILTER_ALL)) {
+    return [];
+  }
+
+  return [...new Set(statuses)];
+}
+
 export function getAllowedNextStatuses(status) {
   return ALLOWED_TRANSITIONS[status] ? [...ALLOWED_TRANSITIONS[status]] : [];
 }

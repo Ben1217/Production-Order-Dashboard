@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createDatabase } from '../src/config/database.js';
 import { createOrdersRepository } from '../src/repositories/orders.repository.js';
 import { createOrdersService } from '../src/services/orders.service.js';
@@ -8,13 +8,30 @@ import { ConflictError, NotFoundError } from '../src/middleware/errorHandler.js'
 
 const FIXED_NOW = new Date('2026-12-02T10:00:00.000Z');
 
+function buildOrderPayload(overrides = {}) {
+  return {
+    product_name: 'Test Part',
+    sku: 'SKU-TEST-1',
+    quantity: 10,
+    workstation: 'Line A - 5-Axis CNC',
+    priority_tier: 'normal',
+    due_date: '2026-12-10',
+    ...overrides,
+  };
+}
+
+function sortedIds(orders) {
+  return orders.map((order) => order.id).sort((a, b) => a - b);
+}
+
 describe('Orders Service & Domain Rules', () => {
   let db;
+  let repository;
   let service;
 
   beforeEach(() => {
     db = createDatabase(':memory:');
-    const repository = createOrdersRepository(db);
+    repository = createOrdersRepository(db);
     service = createOrdersService({
       ordersRepository: repository,
       nowFn: () => FIXED_NOW,
@@ -168,5 +185,36 @@ describe('Orders Service & Domain Rules', () => {
   it('throws NotFoundError when accessing or deleting non-existent orders', () => {
     expect(() => service.getOrderById(999)).toThrow(NotFoundError);
     expect(() => service.deleteOrder(999)).toThrow(NotFoundError);
+  });
+
+  it('filters listOrders by a single status string or a list of statuses', () => {
+    const pending = service.createOrder(buildOrderPayload({ order_number: 'PO-PEND-1' }));
+    const held = service.createOrder(buildOrderPayload({ order_number: 'PO-HOLD-1' }));
+    const active = service.createOrder(buildOrderPayload({ order_number: 'PO-PROG-1' }));
+    service.transitionOrderStatus(held.id, 'on_hold');
+    service.transitionOrderStatus(active.id, 'in_progress');
+
+    const single = service.listOrders({ status: 'on_hold' });
+    expect(sortedIds(single.orders)).toEqual([held.id]);
+
+    const multiple = service.listOrders({ status: ['pending', 'on_hold'] });
+    expect(sortedIds(multiple.orders)).toEqual(sortedIds([pending, held]));
+    expect(multiple.summary.filteredTotal).toBe(2);
+    expect(multiple.summary.total).toBe(3);
+
+    const unfiltered = service.listOrders({ status: [] });
+    expect(unfiltered.orders).toHaveLength(3);
+  });
+
+  it('reuses the matching rows for the summary only when no filter is applied', () => {
+    service.createOrder(buildOrderPayload());
+    const findAllSpy = vi.spyOn(repository, 'findAll');
+
+    service.listOrders({ status: [], priority_tier: 'all' });
+    expect(findAllSpy).toHaveBeenCalledTimes(1);
+
+    findAllSpy.mockClear();
+    service.listOrders({ status: ['pending'], priority_tier: 'all' });
+    expect(findAllSpy).toHaveBeenCalledTimes(2);
   });
 });

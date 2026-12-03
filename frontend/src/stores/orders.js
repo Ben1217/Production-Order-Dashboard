@@ -1,14 +1,27 @@
 import { computed, ref } from 'vue';
 import { defineStore } from 'pinia';
 import * as ordersApi from '../api/ordersApi.js';
+import { ORDER_STATUS_VALUES } from '../constants/orderStatuses.js';
 
-const DEFAULT_FILTERS = {
-  status: 'all',
-  priority_tier: 'all',
-  search: '',
-  sortBy: 'priority_score',
-  sortDir: 'desc',
-};
+function createDefaultFilters() {
+  return {
+    statuses: [],
+    priority_tier: 'all',
+    search: '',
+    sortBy: 'priority_score',
+    sortDir: 'desc',
+  };
+}
+
+/**
+ * Keeps only known statuses, without duplicates, in lifecycle order.
+ * @param {string[]} statuses
+ * @returns {string[]}
+ */
+function normalizeStatuses(statuses) {
+  const requested = Array.isArray(statuses) ? statuses : [];
+  return ORDER_STATUS_VALUES.filter((status) => requested.includes(status));
+}
 
 const DEFAULT_SORT_DIR = {
   priority_score: 'desc',
@@ -38,7 +51,7 @@ function createEmptySummary() {
 export const useOrdersStore = defineStore('orders', () => {
   const orders = ref([]);
   const summary = ref(createEmptySummary());
-  const filters = ref({ ...DEFAULT_FILTERS });
+  const filters = ref(createDefaultFilters());
   const loading = ref(false);
   const submitting = ref(false);
   const updatingIds = ref([]);
@@ -46,7 +59,7 @@ export const useOrdersStore = defineStore('orders', () => {
 
   const hasActiveFilters = computed(
     () =>
-      filters.value.status !== 'all' ||
+      filters.value.statuses.length > 0 ||
       filters.value.priority_tier !== 'all' ||
       filters.value.search.trim() !== '',
   );
@@ -61,17 +74,29 @@ export const useOrdersStore = defineStore('orders', () => {
     updatingIds.value = updatingIds.value.filter((item) => item !== id);
   }
 
+  // Responses from superseded requests are dropped, so a slow older result
+  // (e.g. a previous filter or search keystroke) never overwrites a newer one.
+  let latestLoadId = 0;
+
   async function loadOrders() {
+    latestLoadId += 1;
+    const loadId = latestLoadId;
+    const isLatestLoad = () => loadId === latestLoadId;
+
     loading.value = true;
     error.value = null;
     try {
       const result = await ordersApi.listOrders(filters.value);
+      if (!isLatestLoad()) return;
       orders.value = result.orders;
       summary.value = result.summary;
     } catch (err) {
+      if (!isLatestLoad()) return;
       error.value = err.message || 'Failed to load production orders.';
     } finally {
-      loading.value = false;
+      if (isLatestLoad()) {
+        loading.value = false;
+      }
     }
   }
 
@@ -127,6 +152,14 @@ export const useOrdersStore = defineStore('orders', () => {
     await loadOrders();
   }
 
+  async function setStatuses(statuses) {
+    filters.value = {
+      ...filters.value,
+      statuses: normalizeStatuses(statuses),
+    };
+    await loadOrders();
+  }
+
   async function setSort(sortBy) {
     const isSameColumn = filters.value.sortBy === sortBy;
     const nextDir = isSameColumn
@@ -144,7 +177,7 @@ export const useOrdersStore = defineStore('orders', () => {
   }
 
   async function resetFilters() {
-    filters.value = { ...DEFAULT_FILTERS };
+    filters.value = createDefaultFilters();
     await loadOrders();
   }
 
@@ -166,6 +199,7 @@ export const useOrdersStore = defineStore('orders', () => {
     changeOrderStatus,
     removeOrder,
     setFilter,
+    setStatuses,
     setSort,
     resetFilters,
     clearError,

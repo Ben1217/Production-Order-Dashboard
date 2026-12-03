@@ -1,3 +1,5 @@
+import { toStatusFilterList } from '../domain/statusTransitions.js';
+
 function normalizeRow(row) {
   return row ? { ...row } : null;
 }
@@ -10,9 +12,11 @@ export function createOrdersRepository(db) {
     const clauses = [];
     const params = [];
 
-    if (filters.status && filters.status !== 'all') {
-      clauses.push('status = ?');
-      params.push(filters.status);
+    const statuses = toStatusFilterList(filters.status);
+    if (statuses.length > 0) {
+      const placeholders = statuses.map(() => '?').join(', ');
+      clauses.push(`status IN (${placeholders})`);
+      params.push(...statuses);
     }
 
     if (filters.priority_tier && filters.priority_tier !== 'all') {

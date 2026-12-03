@@ -46,15 +46,20 @@ production-order-dashboard/
     ├── src/
     │   ├── api/ordersApi.js         # Fetch client with structured error handling
     │   ├── stores/orders.js         # Pinia store for orders, filters, & mutations
+    │   ├── constants/orderStatuses.js # Status labels, tones, and the "active" set
     │   ├── components/
     │   │   ├── OrderForm.vue        # Create production order form with validation
     │   │   ├── OrderTable.vue       # Sortable, scannable order table
     │   │   ├── StatusBadge.vue      # Accessible status pill indicator
+    │   │   ├── StatusFilter.vue     # Multi-select status filter dropdown with counts
     │   │   └── StatusToggleButton.vue # State-machine-aware transition actions
     │   ├── App.vue                  # Dashboard shell, KPI strip, filters
     │   └── main.js                  # Vue + Pinia bootstrap
     └── tests/
-        └── OrderTable.spec.js       # Component tests (Vitest + @vue/test-utils)
+        ├── OrderTable.spec.js       # Component tests (Vitest + @vue/test-utils)
+        ├── StatusFilter.spec.js     # Status filter dropdown behaviour & accessibility
+        ├── ordersStore.spec.js      # Pinia store filters & stale-response handling
+        └── ordersApi.spec.js        # API client query-string building
 ```
 
 ---
@@ -143,6 +148,16 @@ Base URL: `/api`
 | `PATCH` | `/api/orders/:id` | Update editable metadata on a non-terminal order |
 | `PATCH` | `/api/orders/:id/status` | Transition order status (`{ "status": "in_progress" }`) |
 | `DELETE` | `/api/orders/:id` | Delete an order (`204 No Content`) |
+
+### Filtering by Status
+
+`status` accepts a single status, a comma-separated list, or `all` (the default). Repeated `status` parameters are also accepted, and duplicates are ignored. An empty value (`?status=`) also means all statuses, and `all` anywhere in the list wins (`?status=pending,all` returns every order).
+
+```http
+GET /api/orders?status=pending,in_progress,on_hold
+```
+
+Unknown statuses return `400 Bad Request` with `VALIDATION_ERROR`. `summary.total` and `summary.byStatus` always describe the whole board; `summary.filteredTotal` counts the orders that match the current filters.
 
 ### Example `POST /api/orders` Request
 

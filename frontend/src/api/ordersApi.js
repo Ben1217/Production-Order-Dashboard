@@ -44,8 +44,9 @@ async function request(path, options = {}) {
 export async function listOrders(filters = {}) {
   const params = new URLSearchParams();
 
-  if (filters.status && filters.status !== 'all') {
-    params.set('status', filters.status);
+  const statuses = Array.isArray(filters.statuses) ? filters.statuses : [];
+  if (statuses.length > 0) {
+    params.set('status', statuses.join(','));
   }
   if (filters.priority_tier && filters.priority_tier !== 'all') {
     params.set('priority_tier', filters.priority_tier);

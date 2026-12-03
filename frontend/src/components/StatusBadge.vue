@@ -1,5 +1,6 @@
 <script setup>
 import { computed } from 'vue';
+import { findStatusOption } from '../constants/orderStatuses.js';
 
 const props = defineProps({
   status: {
@@ -8,16 +9,8 @@ const props = defineProps({
   },
 });
 
-const STATUS_META = {
-  pending: { label: 'Pending', tone: 'pending' },
-  in_progress: { label: 'In Progress', tone: 'in-progress' },
-  on_hold: { label: 'On Hold', tone: 'on-hold' },
-  completed: { label: 'Completed', tone: 'completed' },
-  cancelled: { label: 'Cancelled', tone: 'cancelled' },
-};
-
 const meta = computed(() => {
-  return STATUS_META[props.status] || { label: props.status, tone: 'pending' };
+  return findStatusOption(props.status) ?? { label: props.status, tone: 'pending' };
 });
 </script>
 

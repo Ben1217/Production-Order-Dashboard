@@ -5,6 +5,33 @@ import { createApp } from '../src/app.js';
 
 const FIXED_NOW = new Date('2026-12-02T10:00:00.000Z');
 
+async function createOrderViaApi(app, overrides = {}) {
+  const res = await request(app)
+    .post('/api/orders')
+    .send({
+      product_name: 'Test Part',
+      sku: 'SKU-TEST-1',
+      quantity: 10,
+      workstation: 'Line A - 5-Axis CNC',
+      priority_tier: 'normal',
+      due_date: '2026-12-10',
+      ...overrides,
+    });
+  expect(res.status).toBe(201);
+  return res.body.order;
+}
+
+async function transitionViaApi(app, id, statuses) {
+  for (const status of statuses) {
+    const res = await request(app).patch(`/api/orders/${id}/status`).send({ status });
+    expect(res.status).toBe(200);
+  }
+}
+
+function sortedOrderNumbers(res) {
+  return res.body.orders.map((order) => order.order_number).sort();
+}
+
 describe('Production Orders HTTP API', () => {
   let db;
   let app;
@@ -143,5 +170,92 @@ describe('Production Orders HTTP API', () => {
     const unknown = await request(app).get('/api/does-not-exist');
     expect(unknown.status).toBe(404);
     expect(unknown.body.error.code).toBe('ROUTE_NOT_FOUND');
+  });
+
+  describe('GET /api/orders status filter', () => {
+    beforeEach(async () => {
+      await createOrderViaApi(app, { order_number: 'PO-PEND-1', priority_tier: 'high' });
+      const active = await createOrderViaApi(app, { order_number: 'PO-PROG-1', priority_tier: 'high' });
+      const held = await createOrderViaApi(app, { order_number: 'PO-HOLD-1' });
+      const done = await createOrderViaApi(app, { order_number: 'PO-DONE-1' });
+      await transitionViaApi(app, active.id, ['in_progress']);
+      await transitionViaApi(app, held.id, ['on_hold']);
+      await transitionViaApi(app, done.id, ['in_progress', 'completed']);
+    });
+
+    it('filters by a single status without changing board-wide summary counts', async () => {
+      const res = await request(app).get('/api/orders?status=pending');
+
+      expect(res.status).toBe(200);
+      expect(sortedOrderNumbers(res)).toEqual(['PO-PEND-1']);
+      expect(res.body.summary).toMatchObject({
+        total: 4,
+        filteredTotal: 1,
+        byStatus: { pending: 1, in_progress: 1, on_hold: 1, completed: 1, cancelled: 0 },
+      });
+    });
+
+    it('filters by a comma-separated list of statuses', async () => {
+      const res = await request(app).get('/api/orders?status=pending,on_hold');
+
+      expect(res.status).toBe(200);
+      expect(sortedOrderNumbers(res)).toEqual(['PO-HOLD-1', 'PO-PEND-1']);
+      expect(res.body.summary.filteredTotal).toBe(2);
+      expect(res.body.summary.total).toBe(4);
+    });
+
+    it('accepts repeated status params and ignores duplicates', async () => {
+      const res = await request(app).get(
+        '/api/orders?status=in_progress&status=completed&status=in_progress',
+      );
+
+      expect(res.status).toBe(200);
+      expect(sortedOrderNumbers(res)).toEqual(['PO-DONE-1', 'PO-PROG-1']);
+    });
+
+    it('returns every order for status=all, an empty status, or no status param', async () => {
+      for (const path of ['/api/orders?status=all', '/api/orders?status=', '/api/orders']) {
+        const res = await request(app).get(path);
+        expect(res.status).toBe(200);
+        expect(res.body.orders).toHaveLength(4);
+      }
+    });
+
+    it('treats "all" anywhere in the list as no status filter', async () => {
+      const res = await request(app).get('/api/orders?status=pending,all');
+
+      expect(res.status).toBe(200);
+      expect(res.body.orders).toHaveLength(4);
+    });
+
+    it('trims whitespace around comma-separated statuses', async () => {
+      const res = await request(app).get('/api/orders?status=pending,%20on_hold');
+
+      expect(res.status).toBe(200);
+      expect(sortedOrderNumbers(res)).toEqual(['PO-HOLD-1', 'PO-PEND-1']);
+    });
+
+    it('combines the status filter with priority tier and search filters', async () => {
+      const res = await request(app).get(
+        '/api/orders?status=pending,in_progress&priority_tier=high&search=PROG',
+      );
+
+      expect(res.status).toBe(200);
+      expect(sortedOrderNumbers(res)).toEqual(['PO-PROG-1']);
+    });
+
+    it('rejects unknown statuses with a 400 validation error that names the status filter', async () => {
+      const invalidPaths = [
+        '/api/orders?status=bogus',
+        '/api/orders?status=pending,bogus',
+        '/api/orders?status[key]=pending',
+      ];
+      for (const path of invalidPaths) {
+        const res = await request(app).get(path);
+        expect(res.status).toBe(400);
+        expect(res.body.error.code).toBe('VALIDATION_ERROR');
+        expect(res.body.error.message).toMatch(/status/i);
+      }
+    });
   });
 });

@@ -3,6 +3,7 @@ import { onMounted, ref } from 'vue';
 import { useOrdersStore } from './stores/orders.js';
 import OrderForm from './components/OrderForm.vue';
 import OrderTable from './components/OrderTable.vue';
+import StatusFilter from './components/StatusFilter.vue';
 
 const store = useOrdersStore();
 const showCreateForm = ref(true);
@@ -96,18 +97,11 @@ async function handleDeleteOrder(id) {
           @input="store.setFilter('search', $event.target.value)"
         />
 
-        <select
-          :value="store.filters.status"
-          aria-label="Filter by status"
-          @change="store.setFilter('status', $event.target.value)"
-        >
-          <option value="all">All Statuses</option>
-          <option value="pending">Pending</option>
-          <option value="in_progress">In Progress</option>
-          <option value="on_hold">On Hold</option>
-          <option value="completed">Completed</option>
-          <option value="cancelled">Cancelled</option>
-        </select>
+        <StatusFilter
+          :selected="store.filters.statuses"
+          :counts="store.summary.byStatus"
+          @change="store.setStatuses($event)"
+        />
 
         <select
           :value="store.filters.priority_tier"

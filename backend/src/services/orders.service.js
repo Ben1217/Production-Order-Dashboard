@@ -4,6 +4,7 @@ import {
   getAllowedNextStatuses,
   getPrimaryNextStatus,
   isTerminalStatus,
+  toStatusFilterList,
 } from '../domain/statusTransitions.js';
 import { calculatePriorityDetails } from '../domain/priorityScore.js';
 import { ConflictError, NotFoundError } from '../middleware/errorHandler.js';
@@ -99,13 +100,15 @@ export function createOrdersService({ ordersRepository, nowFn = () => new Date()
     const enrichedMatching = matchingRows.map((row) => enrichOrder(row, referenceDate));
     const sorted = sortOrders(enrichedMatching, sortBy, sortDir);
 
-    const allRows =
-      repoFilters.status === 'all' &&
-      repoFilters.priority_tier === 'all' &&
+    const isUnfiltered =
+      toStatusFilterList(repoFilters.status).length === 0 &&
+      (!repoFilters.priority_tier || repoFilters.priority_tier === 'all') &&
       !repoFilters.workstation &&
-      !repoFilters.search
-        ? enrichedMatching
-        : ordersRepository.findAll({}).map((row) => enrichOrder(row, referenceDate));
+      !repoFilters.search;
+
+    const allRows = isUnfiltered
+      ? enrichedMatching
+      : ordersRepository.findAll({}).map((row) => enrichOrder(row, referenceDate));
 
     return {
       orders: sorted,

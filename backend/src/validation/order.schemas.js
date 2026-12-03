@@ -1,5 +1,9 @@
 import { z } from 'zod';
-import { ORDER_STATUSES } from '../domain/statusTransitions.js';
+import {
+  ORDER_STATUSES,
+  STATUS_FILTER_ALL,
+  toStatusFilterList,
+} from '../domain/statusTransitions.js';
 import { PRIORITY_TIERS, parseIsoDateToUtcMs } from '../domain/priorityScore.js';
 
 const isoDateString = z
@@ -97,8 +101,42 @@ export const updateStatusSchema = z.object({
   }),
 });
 
+const STATUS_FILTER_MESSAGE = `Status filter must be "${STATUS_FILTER_ALL}" or a comma-separated list of: ${ORDER_STATUSES.join(', ')}.`;
+
+/**
+ * Splits `?status=a,b` and repeated `?status=a&status=b` query values into trimmed tokens.
+ * Non-string input (e.g. `?status[key]=a`) is passed through so the array schema rejects it.
+ */
+function splitStatusQuery(value) {
+  if (value === undefined) {
+    return [];
+  }
+
+  const rawValues = Array.isArray(value) ? value : [value];
+  if (!rawValues.every((item) => typeof item === 'string')) {
+    return value;
+  }
+
+  return rawValues
+    .flatMap((item) => item.split(','))
+    .map((item) => item.trim())
+    .filter((item) => item !== '');
+}
+
+const statusFilterSchema = z
+  .preprocess(
+    splitStatusQuery,
+    z.array(
+      z.enum([STATUS_FILTER_ALL, ...ORDER_STATUSES], {
+        errorMap: () => ({ message: STATUS_FILTER_MESSAGE }),
+      }),
+      { invalid_type_error: STATUS_FILTER_MESSAGE },
+    ),
+  )
+  .transform(toStatusFilterList);
+
 export const listOrdersQuerySchema = z.object({
-  status: z.enum(['all', ...ORDER_STATUSES]).optional().default('all'),
+  status: statusFilterSchema,
   priority_tier: z.enum(['all', ...PRIORITY_TIERS]).optional().default('all'),
   workstation: z.string().trim().max(80).optional(),
   search: z.string().trim().max(100).optional(),
