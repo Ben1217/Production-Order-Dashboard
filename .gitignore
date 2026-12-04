@@ -7,5 +7,6 @@ dist/
 *.db-shm
 *.db-wal
 coverage/
+.playwright-mcp/
 .DS_Store
 Thumbs.db
