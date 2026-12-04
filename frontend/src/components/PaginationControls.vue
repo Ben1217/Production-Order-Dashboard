@@ -60,7 +60,7 @@ function handlePageSizeChange(event) {
       <label class="pagination__size" :for="pageSizeId">Rows per page</label>
       <select
         :id="pageSizeId"
-        class="pagination__select"
+        class="input pagination__select"
         :value="pageSize"
         :disabled="disabled"
         @change="handlePageSizeChange"
@@ -71,7 +71,7 @@ function handlePageSizeChange(event) {
       <div class="pagination__buttons">
         <button
           type="button"
-          class="pagination__btn"
+          class="btn btn--secondary pagination__btn"
           data-testid="pagination-first"
           aria-label="First page"
           :disabled="disabled || isFirstPage"
@@ -81,7 +81,7 @@ function handlePageSizeChange(event) {
         </button>
         <button
           type="button"
-          class="pagination__btn"
+          class="btn btn--secondary pagination__btn"
           data-testid="pagination-prev"
           :disabled="disabled || isFirstPage"
           @click="goTo(page - 1)"
@@ -91,7 +91,7 @@ function handlePageSizeChange(event) {
         <span class="pagination__page">Page {{ format(page) }} of {{ format(totalPages) }}</span>
         <button
           type="button"
-          class="pagination__btn"
+          class="btn btn--secondary pagination__btn"
           data-testid="pagination-next"
           :disabled="disabled || isLastPage"
           @click="goTo(page + 1)"
@@ -100,7 +100,7 @@ function handlePageSizeChange(event) {
         </button>
         <button
           type="button"
-          class="pagination__btn"
+          class="btn btn--secondary pagination__btn"
           data-testid="pagination-last"
           aria-label="Last page"
           :disabled="disabled || isLastPage"
@@ -118,11 +118,11 @@ function handlePageSizeChange(event) {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  gap: 0.75rem 1.25rem;
+  gap: var(--space-3) var(--space-5);
   flex-wrap: wrap;
-  padding: 0.25rem 0.1rem;
-  font-size: 0.85rem;
-  color: #334155;
+  padding: var(--space-1) 0;
+  font-size: var(--text-sm);
+  color: var(--color-text-secondary);
 }
 
 .pagination__range {
@@ -133,53 +133,50 @@ function handlePageSizeChange(event) {
 .pagination__controls {
   display: flex;
   align-items: center;
-  gap: 0.5rem 0.9rem;
+  gap: var(--space-2) var(--space-4);
   flex-wrap: wrap;
 }
 
 .pagination__size {
   font-weight: 600;
+  color: var(--color-text);
 }
 
 .pagination__select {
-  padding: 0.35rem 0.5rem;
-  border: 1px solid #cbd5e1;
-  border-radius: 8px;
-  background: #ffffff;
-  font: inherit;
-  color: #0f172a;
+  width: auto;
 }
 
 .pagination__buttons {
   display: flex;
+  /* Wraps on narrow phones, or when page numbers run long ("Page 1,000 of 10,000"). */
+  flex-wrap: wrap;
   align-items: center;
-  gap: 0.35rem;
+  gap: var(--space-2);
 }
 
 .pagination__btn {
-  min-width: 2.25rem;
-  padding: 0.38rem 0.7rem;
-  border: 1px solid #cbd5e1;
-  border-radius: 8px;
-  background: #ffffff;
-  font: inherit;
-  font-weight: 600;
-  color: #0f172a;
-  cursor: pointer;
-}
-
-.pagination__btn:hover:not(:disabled) {
-  background: #f8fafc;
-}
-
-.pagination__btn:disabled {
-  opacity: 0.5;
-  cursor: not-allowed;
+  min-width: var(--control-height);
+  padding: 0 var(--space-3);
 }
 
 .pagination__page {
-  padding: 0 0.35rem;
+  padding: 0 var(--space-1);
   white-space: nowrap;
+  color: var(--color-text);
   font-variant-numeric: tabular-nums;
+}
+
+/* Phones: the range on its own line, then the controls centred beneath it. */
+@media (max-width: 640px) {
+  .pagination {
+    flex-direction: column;
+    align-items: stretch;
+    text-align: center;
+  }
+
+  .pagination__controls,
+  .pagination__buttons {
+    justify-content: center;
+  }
 }
 </style>

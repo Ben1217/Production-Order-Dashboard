@@ -2,6 +2,12 @@
 import { computed } from 'vue';
 import { findStatusOption } from '../constants/orderStatuses.js';
 
+/**
+ * The actions for one order row, in two groups:
+ *   1. workflow: the next step (Start, Resume or Complete) and Hold;
+ *   2. destructive: Cancel order, plus whatever the parent puts in the slot (Delete).
+ * Cancelling is only requested here; the parent asks the user to confirm it.
+ */
 const props = defineProps({
   orderId: {
     type: Number,
@@ -31,12 +37,7 @@ const props = defineProps({
   },
 });
 
-const emit = defineEmits(['transition']);
-
-const TERMINAL_LABELS = {
-  completed: 'Done',
-  cancelled: 'Cancelled',
-};
+const emit = defineEmits(['transition', 'request-cancel']);
 
 function primaryLabelFor(status, target) {
   if (target === 'in_progress') return status === 'on_hold' ? 'Resume' : 'Start';
@@ -44,146 +45,109 @@ function primaryLabelFor(status, target) {
   return findStatusOption(target)?.label ?? target;
 }
 
+/** The next step, or null for closed orders (their status badge already says so). */
 const primaryAction = computed(() => {
   const target = props.primaryNextStatus;
-  if (!target) {
-    return { target: null, label: TERMINAL_LABELS[props.status] ?? 'Closed', variant: 'terminal' };
-  }
+  if (!target) return null;
   return {
     target,
     label: primaryLabelFor(props.status, target),
-    variant: target === 'completed' ? 'complete' : 'start',
+    buttonClass: target === 'completed' ? 'btn--success' : 'btn--primary',
   };
 });
 
 const canHold = computed(() => props.allowedTransitions.includes('on_hold'));
 const canCancel = computed(() => props.allowedTransitions.includes('cancelled'));
-const isTerminal = computed(() => primaryAction.value.target === null);
 
 function triggerTransition(nextStatus) {
   if (props.disabled || !nextStatus) return;
   emit('transition', { id: props.orderId, status: nextStatus });
 }
 
-function confirmCancel() {
-  const confirmed = window.confirm(
-    `Cancel order ${props.orderNumber}? A cancelled order cannot be reopened.`,
-  );
-  if (confirmed) {
-    triggerTransition('cancelled');
-  }
+function requestCancel() {
+  if (props.disabled) return;
+  emit('request-cancel', { id: props.orderId });
 }
 </script>
 
 <template>
-  <div class="status-toggle-group">
-    <button
-      type="button"
-      class="toggle-btn"
-      :class="`toggle-btn--${primaryAction.variant}`"
-      data-testid="primary-status-btn"
-      :aria-label="isTerminal ? undefined : `${primaryAction.label} order ${orderNumber}`"
-      :disabled="disabled || isTerminal"
-      @click="triggerTransition(primaryAction.target)"
-    >
-      {{ primaryAction.label }}
-    </button>
+  <div class="row-actions">
+    <div v-if="primaryAction || canHold" class="row-actions__group">
+      <button
+        v-if="primaryAction"
+        type="button"
+        class="btn btn--sm"
+        :class="primaryAction.buttonClass"
+        data-testid="primary-status-btn"
+        :aria-label="`${primaryAction.label} order ${orderNumber}`"
+        :disabled="disabled"
+        @click="triggerTransition(primaryAction.target)"
+      >
+        {{ primaryAction.label }}
+      </button>
 
-    <button
-      v-if="canHold"
-      type="button"
-      class="toggle-btn toggle-btn--hold"
-      data-testid="hold-status-btn"
-      :aria-label="`Hold order ${orderNumber}`"
-      :disabled="disabled"
-      title="Put this order on hold"
-      @click="triggerTransition('on_hold')"
-    >
-      Hold
-    </button>
+      <button
+        v-if="canHold"
+        type="button"
+        class="btn btn--sm btn--secondary"
+        data-testid="hold-status-btn"
+        :aria-label="`Hold order ${orderNumber}`"
+        :disabled="disabled"
+        title="Put this order on hold"
+        @click="triggerTransition('on_hold')"
+      >
+        Hold
+      </button>
+    </div>
 
-    <button
-      v-if="canCancel"
-      type="button"
-      class="toggle-btn toggle-btn--cancel"
-      data-testid="cancel-status-btn"
-      :aria-label="`Cancel order ${orderNumber}`"
-      :disabled="disabled"
-      title="Cancel this order"
-      @click="confirmCancel"
-    >
-      Cancel
-    </button>
+    <div class="row-actions__group">
+      <button
+        v-if="canCancel"
+        type="button"
+        class="btn btn--sm btn--danger-quiet"
+        data-testid="cancel-status-btn"
+        :aria-label="`Cancel order ${orderNumber}`"
+        :disabled="disabled"
+        title="Cancel this order. It cannot be reopened."
+        @click="requestCancel"
+      >
+        Cancel order
+      </button>
+      <slot />
+    </div>
   </div>
 </template>
 
 <style scoped>
-.status-toggle-group {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.35rem;
-  flex-wrap: wrap;
+.row-actions {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-2);
 }
 
-.toggle-btn {
-  padding: 0.32rem 0.65rem;
-  border-radius: 6px;
-  font-size: 0.78rem;
-  font-weight: 600;
-  border: 1px solid transparent;
-  cursor: pointer;
-  transition: background-color 0.15s ease, border-color 0.15s ease, opacity 0.15s ease;
+.row-actions__group {
+  display: flex;
+  gap: var(--space-2);
 }
 
-.toggle-btn:disabled {
-  opacity: 0.55;
-  cursor: not-allowed;
-}
+/* Card layout (keep in step with the 1023px breakpoint in OrderTable.vue):
+   workflow actions on the left, destructive ones on the right, 40px tall for touch. */
+@media (max-width: 1023px) {
+  .row-actions {
+    flex-direction: row;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: center;
+    width: 100%;
+  }
 
-/* White text on these backgrounds meets the WCAG AA 4.5:1 contrast ratio. */
-.toggle-btn--start {
-  background-color: #0369a1;
-  color: #ffffff;
-}
+  .row-actions__group:last-child {
+    margin-left: auto;
+  }
 
-.toggle-btn--start:hover:not(:disabled) {
-  background-color: #075985;
-}
-
-.toggle-btn--complete {
-  background-color: #047857;
-  color: #ffffff;
-}
-
-.toggle-btn--complete:hover:not(:disabled) {
-  background-color: #065f46;
-}
-
-.toggle-btn--hold {
-  background-color: #fffbeb;
-  color: #b45309;
-  border-color: #fcd34d;
-}
-
-.toggle-btn--hold:hover:not(:disabled) {
-  background-color: #fef3c7;
-}
-
-.toggle-btn--cancel {
-  background-color: #ffffff;
-  color: #64748b;
-  border-color: #cbd5e1;
-}
-
-.toggle-btn--cancel:hover:not(:disabled) {
-  background-color: #fef2f2;
-  color: #b91c1c;
-  border-color: #fecaca;
-}
-
-.toggle-btn--terminal {
-  background-color: #f1f5f9;
-  color: #64748b;
-  border-color: #e2e8f0;
+  .row-actions :deep(.btn) {
+    min-height: var(--control-height);
+  }
 }
 </style>

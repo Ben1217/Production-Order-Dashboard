@@ -10,8 +10,8 @@ export const PRIORITY_BANDS = Object.freeze([
   Object.freeze({ value: 'low', label: 'Low', minScore: 1 }),
 ]);
 
-/** Completed and cancelled orders are not ranked. */
-export const UNRANKED_BAND = Object.freeze({ value: 'none', label: 'None' });
+/** Completed and cancelled orders are not ranked (the API sends score 0, band 'none'). */
+export const UNRANKED_BAND = Object.freeze({ value: 'none', label: 'Not ranked' });
 
 /** @returns {string} the display label for a `priority_band` value. */
 export function priorityBandLabel(band) {

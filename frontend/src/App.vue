@@ -2,17 +2,21 @@
 import { nextTick, onBeforeUnmount, ref, watch } from 'vue';
 import { useAuthStore } from './stores/auth.js';
 import { useOrdersStore } from './stores/orders.js';
+import KpiSummary from './components/KpiSummary.vue';
 import LoginForm from './components/LoginForm.vue';
 import OrderForm from './components/OrderForm.vue';
 import OrderTable from './components/OrderTable.vue';
+import OrderToolbar from './components/OrderToolbar.vue';
 import PaginationControls from './components/PaginationControls.vue';
 import PriorityScoreHelp from './components/PriorityScoreHelp.vue';
-import StatusFilter from './components/StatusFilter.vue';
-import { PRIORITY_TIER_OPTIONS } from './constants/priorityTiers.js';
+import { formatTimeOfDay } from './utils/formatDate.js';
 
 /** How long a success message stays on screen. */
 const NOTICE_DURATION_MS = 5000;
+/** Scroll to the list after a summary card is chosen only if it starts below this share of the screen. */
+const RESULTS_OFFSCREEN_RATIO = 0.6;
 const NEW_ORDER_PANEL_ID = 'new-order-panel';
+const ORDERS_HEADING_ID = 'orders-heading';
 
 const store = useOrdersStore();
 const showCreateForm = ref(false);
@@ -23,6 +27,10 @@ const numberFormat = new Intl.NumberFormat('en-US');
 
 function formatCount(value) {
   return numberFormat.format(value);
+}
+
+function ordersWord(count) {
+  return count === 1 ? 'order' : 'orders';
 }
 
 async function toggleCreateForm() {
@@ -53,6 +61,20 @@ async function handlePageChange(page) {
   const results = resultsRef.value;
   if (results && results.getBoundingClientRect().top < 0) {
     results.scrollIntoView({ block: 'start' });
+  }
+}
+
+function prefersReducedMotion() {
+  return window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
+}
+
+/** A summary card was chosen: filter the list by its statuses and make sure the list is in view. */
+function handleSummaryFilter(statuses) {
+  store.setStatuses(statuses);
+  const results = resultsRef.value;
+  // On a phone the list starts well below the cards; on a wide screen it is already visible.
+  if (results && results.getBoundingClientRect().top > window.innerHeight * RESULTS_OFFSCREEN_RATIO) {
+    results.scrollIntoView?.({ block: 'start', behavior: prefersReducedMotion() ? 'auto' : 'smooth' });
   }
 }
 
@@ -109,68 +131,58 @@ onBeforeUnmount(() => {
     @submit="handleSignIn"
   />
 
-  <div v-else class="dashboard-shell">
+  <div v-else class="dashboard-shell" :class="{ 'dashboard-shell--error-shown': store.error }">
     <header class="topbar">
-      <div>
+      <div class="topbar__titles">
         <h1 ref="headingRef" tabindex="-1">Production Order Dashboard</h1>
-        <p class="subtitle">Shop-floor scheduling, priority scoring, and order status tracking</p>
+        <p class="subtitle">Track, prioritise and update production orders.</p>
       </div>
-      <div class="topbar-side">
-        <div class="topbar-actions">
+      <div class="topbar__side">
+        <div class="topbar__actions">
           <button
             type="button"
-            class="btn-primary"
+            class="btn btn--primary"
             :aria-expanded="showCreateForm ? 'true' : 'false'"
             :aria-controls="NEW_ORDER_PANEL_ID"
             data-testid="toggle-new-order"
             @click="toggleCreateForm"
           >
-            {{ showCreateForm ? 'Hide new order form' : '+ New order' }}
+            <svg v-if="!showCreateForm" class="btn__icon" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
+              <path d="M10.75 4.75a.75.75 0 0 0-1.5 0v4.5h-4.5a.75.75 0 0 0 0 1.5h4.5v4.5a.75.75 0 0 0 1.5 0v-4.5h4.5a.75.75 0 0 0 0-1.5h-4.5v-4.5z" />
+            </svg>
+            {{ showCreateForm ? 'Hide new order form' : 'New order' }}
           </button>
-          <button type="button" class="btn-outline" :disabled="store.loading" @click="store.loadOrders()">
+          <button type="button" class="btn btn--secondary" :disabled="store.loading" @click="store.loadOrders()">
+            <svg class="btn__icon" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
+              <path
+                fill-rule="evenodd"
+                d="M15.31 11.42a5.5 5.5 0 0 1-9.2 2.47l-.85-.84h2.24a.75.75 0 0 0 0-1.5H3.53a.75.75 0 0 0-.75.75v3.97a.75.75 0 0 0 1.5 0v-2.23l.84.84a7 7 0 0 0 11.72-3.14.75.75 0 0 0-1.45-.4zM16.47 3.6a.75.75 0 0 0-.75.75v2.23l-.84-.84A7 7 0 0 0 3.16 8.88a.75.75 0 1 0 1.45.4 5.5 5.5 0 0 1 9.2-2.47l.85.84h-2.24a.75.75 0 1 0 0 1.5h3.96a.75.75 0 0 0 .75-.75V4.35a.75.75 0 0 0-.66-.74z"
+                clip-rule="evenodd"
+              />
+            </svg>
             {{ store.loading ? 'Refreshing...' : 'Refresh' }}
           </button>
         </div>
+        <p v-if="store.lastLoadedAt" class="last-updated" data-testid="last-updated">
+          Last updated
+          <time :datetime="store.lastLoadedAt.toISOString()">{{ formatTimeOfDay(store.lastLoadedAt) }}</time>
+        </p>
         <div class="session-bar">
           <p class="signed-in-as">
             Signed in as <strong data-testid="signed-in-user">{{ auth.username }}</strong>
           </p>
-          <button type="button" class="btn-link" data-testid="sign-out" @click="auth.logout()">
+          <button type="button" class="btn btn--link" data-testid="sign-out" @click="auth.logout()">
             Sign out
           </button>
         </div>
       </div>
     </header>
 
-    <section class="kpi-grid" aria-label="Production summary">
-      <article class="kpi-card">
-        <span class="kpi-label">Active Orders</span>
-        <strong class="kpi-value">{{ formatCount(store.summary.activeCount) }}</strong>
-      </article>
-      <article class="kpi-card">
-        <span class="kpi-label">In Progress</span>
-        <strong class="kpi-value kpi-value--cyan">{{ formatCount(store.summary.byStatus.in_progress) }}</strong>
-      </article>
-      <article class="kpi-card">
-        <span class="kpi-label">Pending Queue</span>
-        <strong class="kpi-value kpi-value--indigo">{{ formatCount(store.summary.byStatus.pending) }}</strong>
-      </article>
-      <article class="kpi-card">
-        <span class="kpi-label">Overdue</span>
-        <strong class="kpi-value" :class="{ 'kpi-value--danger': store.summary.overdueCount > 0 }">
-          {{ formatCount(store.summary.overdueCount) }}
-        </strong>
-      </article>
-      <article class="kpi-card">
-        <span class="kpi-label">Avg Priority Score</span>
-        <strong class="kpi-value">{{ store.summary.averagePriorityScore }}</strong>
-      </article>
-    </section>
-
-    <div v-if="store.error" class="message-banner message-banner--error" role="alert">
-      <span>{{ store.error }}</span>
-      <button type="button" class="banner-btn" @click="store.clearError()">Dismiss</button>
-    </div>
+    <KpiSummary
+      :summary="store.summary"
+      :selected-statuses="store.filters.statuses"
+      @filter-statuses="handleSummaryFilter"
+    />
 
     <OrderForm
       v-show="showCreateForm"
@@ -181,54 +193,39 @@ onBeforeUnmount(() => {
       @create="handleCreateOrder"
     />
 
-    <section ref="resultsRef" class="results" aria-label="Production orders">
-      <div class="toolbar">
-        <div class="toolbar-group">
-          <input
-            :value="store.filters.search"
-            type="search"
-            class="search-input"
-            aria-label="Search orders"
-            placeholder="Search order ID, product, SKU, or workstation"
-            @input="store.setSearch($event.target.value)"
-          />
+    <section ref="resultsRef" class="results" :aria-labelledby="ORDERS_HEADING_ID">
+      <h2 :id="ORDERS_HEADING_ID" class="section-title">Production orders</h2>
 
-          <StatusFilter
-            :selected="store.filters.statuses"
-            :counts="store.summary.byStatus"
-            @change="store.setStatuses($event)"
-          />
+      <OrderToolbar
+        :search="store.filters.search"
+        :statuses="store.filters.statuses"
+        :status-counts="store.summary.byStatus"
+        :priority-tier="store.filters.priority_tier"
+        @search="store.setSearch($event)"
+        @statuses="store.setStatuses($event)"
+        @priority-tier="store.setFilter('priority_tier', $event)"
+      />
 
-          <select
-            :value="store.filters.priority_tier"
-            aria-label="Filter by priority tier"
-            @change="store.setFilter('priority_tier', $event.target.value)"
-          >
-            <option value="all">All priorities</option>
-            <option v-for="tier in PRIORITY_TIER_OPTIONS" :key="tier.value" :value="tier.value">
-              {{ tier.label }}
-            </option>
-          </select>
-
-          <button
-            v-if="store.hasActiveFilters"
-            type="button"
-            class="btn-link"
-            @click="store.resetFilters()"
-          >
-            Reset filters
-          </button>
-        </div>
-
-        <p class="toolbar-meta" aria-live="polite">
+      <div class="results-summary">
+        <p class="results-count" aria-live="polite" data-testid="results-count">
           <template v-if="store.hasActiveFilters">
-            {{ formatCount(store.summary.filteredTotal) }} of
-            {{ formatCount(store.summary.total) }} {{ store.summary.total === 1 ? 'order' : 'orders' }} match
+            <strong>{{ formatCount(store.summary.filteredTotal) }}</strong> of
+            {{ formatCount(store.summary.total) }} {{ ordersWord(store.summary.total) }} match your filters
           </template>
           <template v-else>
-            {{ formatCount(store.summary.total) }} {{ store.summary.total === 1 ? 'order' : 'orders' }}
+            <strong>{{ formatCount(store.summary.total) }}</strong> {{ ordersWord(store.summary.total) }}
           </template>
         </p>
+        <button
+          v-if="store.hasActiveFilters"
+          type="button"
+          class="btn btn--link"
+          data-testid="reset-filters"
+          @click="store.resetFilters()"
+        >
+          Reset filters
+        </button>
+        <PriorityScoreHelp class="results-help" />
       </div>
 
       <div
@@ -240,10 +237,8 @@ onBeforeUnmount(() => {
           The order list could not be refreshed: {{ store.loadError }} Showing the last loaded
           results.
         </span>
-        <button type="button" class="banner-btn" @click="store.loadOrders()">Retry</button>
+        <button type="button" class="btn btn--sm btn--secondary" @click="store.loadOrders()">Retry</button>
       </div>
-
-      <PriorityScoreHelp />
 
       <OrderTable
         :orders="store.orders"
@@ -271,55 +266,59 @@ onBeforeUnmount(() => {
       />
     </section>
 
-    <div class="toast-region" role="status" aria-live="polite">
-      <p v-if="store.notice" class="toast" data-testid="notice">{{ store.notice }}</p>
+    <!-- Messages sit at the bottom of the screen, so they are seen wherever the page is scrolled. -->
+    <div class="toast-stack">
+      <div v-if="store.error" class="toast toast--error message-banner message-banner--error" role="alert">
+        <svg class="toast__icon" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
+          <path
+            fill-rule="evenodd"
+            d="M18 10a8 8 0 1 1-16 0 8 8 0 0 1 16 0zm-8-5a.75.75 0 0 1 .75.75v4.5a.75.75 0 0 1-1.5 0v-4.5A.75.75 0 0 1 10 5zm0 10a1 1 0 1 0 0-2 1 1 0 0 0 0 2z"
+            clip-rule="evenodd"
+          />
+        </svg>
+        <span class="toast__text">{{ store.error }}</span>
+        <button type="button" class="btn btn--sm btn--secondary" @click="store.clearError()">Dismiss</button>
+      </div>
+      <div class="toast-region" role="status" aria-live="polite">
+        <p v-if="store.notice" class="toast toast--success" data-testid="notice">
+          <svg class="toast__icon" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
+            <path
+              fill-rule="evenodd"
+              d="M10 18a8 8 0 1 0 0-16 8 8 0 0 0 0 16zm3.86-9.81a.75.75 0 0 0-1.22-.88l-3.24 4.53-1.62-1.63a.75.75 0 0 0-1.06 1.06l2.25 2.25a.75.75 0 0 0 1.14-.1l3.75-5.25z"
+              clip-rule="evenodd"
+            />
+          </svg>
+          <span class="toast__text">{{ store.notice }}</span>
+        </p>
+      </div>
     </div>
   </div>
 </template>
-
-<style>
-*,
-*::before,
-*::after {
-  box-sizing: border-box;
-}
-
-body {
-  margin: 0;
-  font-family: Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
-  background-color: #f1f5f9;
-  color: #0f172a;
-}
-</style>
 
 <style scoped>
 .dashboard-shell {
   max-width: 1320px;
   margin: 0 auto;
-  padding: 1.5rem;
+  padding: var(--space-6);
   display: flex;
   flex-direction: column;
-  gap: 1.25rem;
+  gap: var(--space-6);
 }
 
+/* ---- Header ---- */
 .topbar {
   display: flex;
   justify-content: space-between;
   align-items: flex-start;
-  gap: 1rem;
+  gap: var(--space-4);
   flex-wrap: wrap;
 }
 
 .topbar h1 {
   margin: 0;
-  font-size: 1.6rem;
-  letter-spacing: -0.02em;
-}
-
-.subtitle {
-  margin: 0.25rem 0 0;
-  color: #475569;
-  font-size: 0.92rem;
+  font-size: var(--text-xl);
+  line-height: var(--leading-tight);
+  letter-spacing: -0.01em;
 }
 
 /* Focused by script after sign-in only; it is not a control, so no focus ring. */
@@ -327,220 +326,169 @@ body {
   outline: none;
 }
 
-.topbar-side {
+.subtitle {
+  margin: var(--space-1) 0 0;
+  color: var(--color-text-secondary);
+}
+
+.topbar__side {
   display: flex;
   flex-direction: column;
   align-items: flex-end;
-  gap: 0.45rem;
+  gap: var(--space-1);
 }
 
-.topbar-actions {
+.topbar__actions {
   display: flex;
-  gap: 0.6rem;
+  gap: var(--space-2);
   flex-wrap: wrap;
+}
+
+.last-updated,
+.session-bar {
+  font-size: var(--text-sm);
+  color: var(--color-text-secondary);
+}
+
+.last-updated {
+  margin: var(--space-1) 0 0;
 }
 
 .session-bar {
   display: flex;
   align-items: center;
-  gap: 0.5rem;
-  font-size: 0.84rem;
-  color: #475569;
+  gap: var(--space-2);
 }
 
 .signed-in-as {
   margin: 0;
 }
 
-.session-bar .btn-link {
-  padding: 0;
+.signed-in-as strong {
+  color: var(--color-text);
 }
 
 @media (max-width: 640px) {
-  .topbar-side {
+  .dashboard-shell {
+    padding: var(--space-4);
+    gap: var(--space-5);
+  }
+
+  .topbar__side {
     align-items: flex-start;
   }
 }
 
-.btn-primary,
-.btn-outline {
-  border-radius: 8px;
-  padding: 0.5rem 0.9rem;
-  font-size: 0.85rem;
-  font-weight: 600;
-  cursor: pointer;
-}
-
-.btn-primary {
-  background: #0f172a;
-  color: #ffffff;
-  border: 1px solid #0f172a;
-}
-
-.btn-primary:hover {
-  background: #1e293b;
-}
-
-.btn-outline {
-  background: #ffffff;
-  color: #0f172a;
-  border: 1px solid #cbd5e1;
-}
-
-.btn-outline:hover:not(:disabled) {
-  background: #f8fafc;
-}
-
-.btn-outline:disabled {
-  opacity: 0.6;
-  cursor: not-allowed;
-}
-
-.kpi-grid {
-  display: grid;
-  /* Two cards per row on a phone instead of one long column. */
-  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
-  gap: 0.9rem;
-}
-
-.kpi-card {
-  background: #ffffff;
-  border: 1px solid #e2e8f0;
-  border-radius: 10px;
-  padding: 0.95rem 1.1rem;
+/* ---- Orders ---- */
+.results {
   display: flex;
   flex-direction: column;
-  gap: 0.25rem;
+  gap: var(--space-4);
+  scroll-margin-top: var(--space-4);
 }
 
-.kpi-label {
-  font-size: 0.76rem;
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
-  color: #64748b;
-  font-weight: 700;
+.results-summary {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-3);
+  min-height: var(--control-height-sm);
 }
 
-.kpi-value {
-  font-size: 1.55rem;
+.results-count {
+  margin: 0;
+  color: var(--color-text-secondary);
+}
+
+.results-count strong {
+  color: var(--color-text);
   font-variant-numeric: tabular-nums;
-  color: #0f172a;
 }
 
-.kpi-value--cyan {
-  color: #0e7490;
+.results-help {
+  margin-left: auto;
 }
 
-.kpi-value--indigo {
-  color: #3730a3;
-}
-
-.kpi-value--danger {
-  color: #dc2626;
+/* Opened, the explanation takes the full width under the count. */
+.results-help[open] {
+  flex-basis: 100%;
 }
 
 .message-banner {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  gap: 1rem;
-  border-radius: 10px;
-  padding: 0.75rem 1rem;
-  font-size: 0.9rem;
+  gap: var(--space-4);
+  padding: var(--space-3) var(--space-4);
+  border-radius: var(--radius-md);
+  font-size: var(--text-sm);
 }
 
 .message-banner--error {
-  background: #fef2f2;
-  color: #991b1b;
-  border: 1px solid #fecaca;
+  background-color: var(--color-danger-soft);
+  color: var(--color-danger-hover);
+  border: 1px solid var(--color-danger-border);
 }
 
-.banner-btn {
-  flex-shrink: 0;
-  background: #ffffff;
-  border: 1px solid #fca5a5;
-  color: #991b1b;
-  border-radius: 6px;
-  padding: 0.28rem 0.65rem;
-  font-size: 0.8rem;
-  font-weight: 600;
-  cursor: pointer;
-}
-
-.results {
+/* ---- Messages ---- */
+.toast-stack {
+  position: fixed;
+  right: var(--space-5);
+  bottom: var(--space-5);
+  z-index: 50;
   display: flex;
   flex-direction: column;
-  gap: 0.9rem;
-  scroll-margin-top: 1rem;
-}
-
-.toolbar {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: 0.8rem;
-  flex-wrap: wrap;
-}
-
-.toolbar-group {
-  display: flex;
-  gap: 0.6rem;
-  flex-wrap: wrap;
-  flex: 1;
-}
-
-.search-input {
-  min-width: min(260px, 100%);
-  flex: 1;
-  max-width: 380px;
-}
-
-.toolbar-group input,
-.toolbar-group select {
-  padding: 0.48rem 0.7rem;
-  border: 1px solid #cbd5e1;
-  border-radius: 8px;
-  background: #ffffff;
-  font-size: 0.86rem;
-  color: #0f172a;
-}
-
-.btn-link {
-  background: none;
-  border: none;
-  color: #0369a1;
-  font-weight: 600;
-  font-size: 0.85rem;
-  cursor: pointer;
-}
-
-.btn-link:hover {
-  text-decoration: underline;
-}
-
-.toolbar-meta {
-  margin: 0;
-  font-size: 0.84rem;
-  color: #475569;
-  white-space: nowrap;
-}
-
-.toast-region {
-  position: fixed;
-  right: 1.25rem;
-  bottom: 1.25rem;
-  z-index: 50;
-  max-width: min(420px, calc(100vw - 2.5rem));
+  align-items: flex-end;
+  gap: var(--space-2);
+  max-width: min(28rem, calc(100vw - 2 * var(--space-5)));
 }
 
 .toast {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
   margin: 0;
-  padding: 0.75rem 1rem;
-  border-radius: 10px;
-  background: #065f46;
-  color: #ffffff;
-  font-size: 0.9rem;
+  padding: var(--space-3) var(--space-4);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-overlay);
+  font-size: var(--text-sm);
   font-weight: 600;
-  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.18);
+}
+
+.toast__icon {
+  width: 1.25rem;
+  height: 1.25rem;
+  flex-shrink: 0;
+}
+
+.toast__text {
+  flex: 1;
+}
+
+.toast--success {
+  background-color: var(--color-success-hover);
+  color: var(--color-text-on-action);
+}
+
+/* An error stays until dismissed, so while one shows, the end of the page gets room to
+   scroll the last controls (the pagination) out from under it. */
+.dashboard-shell--error-shown {
+  padding-bottom: 8rem;
+}
+
+/* While any message shows, a control reached with the keyboard is scrolled clear of it,
+   not left hidden underneath (WCAG 2.4.11). */
+:global(html:has(.toast-stack .toast)) {
+  scroll-padding-bottom: 8rem;
+}
+
+@media (max-width: 640px) {
+  .toast-stack {
+    right: var(--space-4);
+    bottom: var(--space-4);
+    left: var(--space-4);
+    max-width: none;
+    align-items: stretch;
+  }
 }
 </style>

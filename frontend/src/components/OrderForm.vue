@@ -56,6 +56,7 @@ const headingId = `${idPrefix}-heading`;
 const ids = Object.fromEntries(ORDER_FORM_FIELDS.map((field) => [field, `${idPrefix}-${field}`]));
 const workstationListId = `${idPrefix}-workstations`;
 const orderNumberHintId = `${idPrefix}-order-number-hint`;
+const plannerPriorityHintId = `${idPrefix}-planner-priority-hint`;
 const dueDateHintId = `${idPrefix}-due-date-hint`;
 const notesCountId = `${idPrefix}-notes-count`;
 
@@ -138,206 +139,225 @@ defineExpose({ reset, focusFirstField });
 </script>
 
 <template>
-  <section class="order-form-card" :aria-labelledby="headingId">
+  <section class="order-form-card card" :aria-labelledby="headingId">
     <div class="order-form-card__header">
-      <h2 :id="headingId">New production order</h2>
+      <h2 :id="headingId" class="section-title">New production order</h2>
       <p>
         Schedule a work order onto the shop-floor queue. Required fields are marked
         <span class="required-mark">*</span>.
       </p>
     </div>
 
+    <!-- Fields stay in ORDER_FORM_FIELDS order, so "first invalid field" is also the first on screen. -->
     <form ref="formRef" class="order-form" novalidate @submit.prevent="handleSubmit">
       <div v-if="formError" class="form-alert" role="alert" data-testid="form-error">
         {{ formError }}
       </div>
 
-      <div class="form-grid">
-        <div class="field">
-          <label :for="ids.product_name">
-            Product name <span class="required-mark" aria-hidden="true">*</span>
-          </label>
-          <input
-            :id="ids.product_name"
-            v-model="form.product_name"
-            name="product_name"
-            type="text"
-            autocomplete="off"
-            required
-            :maxlength="RULES.productName.max"
-            :aria-invalid="invalidAttr('product_name')"
-            :aria-describedby="describedBy('product_name')"
-            placeholder="e.g. CNC Aluminum Housing"
-            @input="clearFieldError('product_name')"
-          />
-          <p v-if="fieldErrors.product_name" :id="errorId('product_name')" class="field-error">
-            {{ fieldErrors.product_name }}
-          </p>
-        </div>
+      <fieldset class="form-group">
+        <legend class="form-group__legend">Order details</legend>
+        <div class="form-grid">
+          <div class="field">
+            <label :for="ids.product_name" class="field-label">
+              Product name <span class="required-mark" aria-hidden="true">*</span>
+            </label>
+            <input
+              :id="ids.product_name"
+              v-model="form.product_name"
+              name="product_name"
+              type="text"
+              class="input"
+              autocomplete="off"
+              required
+              :maxlength="RULES.productName.max"
+              :aria-invalid="invalidAttr('product_name')"
+              :aria-describedby="describedBy('product_name')"
+              placeholder="e.g. CNC Aluminum Housing"
+              @input="clearFieldError('product_name')"
+            />
+            <p v-if="fieldErrors.product_name" :id="errorId('product_name')" class="field-error">
+              {{ fieldErrors.product_name }}
+            </p>
+          </div>
 
-        <div class="field">
-          <label :for="ids.sku">SKU</label>
-          <input
-            :id="ids.sku"
-            v-model="form.sku"
-            name="sku"
-            type="text"
-            class="input--code"
-            autocomplete="off"
-            :maxlength="RULES.sku.max"
-            :aria-invalid="invalidAttr('sku')"
-            :aria-describedby="describedBy('sku')"
-            placeholder="e.g. SKU-CNC-402"
-            @input="clearFieldError('sku')"
-          />
-          <p v-if="fieldErrors.sku" :id="errorId('sku')" class="field-error">
-            {{ fieldErrors.sku }}
-          </p>
-        </div>
+          <div class="field">
+            <label :for="ids.sku" class="field-label">SKU (product code)</label>
+            <input
+              :id="ids.sku"
+              v-model="form.sku"
+              name="sku"
+              type="text"
+              class="input input--code"
+              autocomplete="off"
+              :maxlength="RULES.sku.max"
+              :aria-invalid="invalidAttr('sku')"
+              :aria-describedby="describedBy('sku')"
+              placeholder="e.g. SKU-CNC-402"
+              @input="clearFieldError('sku')"
+            />
+            <p v-if="fieldErrors.sku" :id="errorId('sku')" class="field-error">
+              {{ fieldErrors.sku }}
+            </p>
+          </div>
 
-        <div class="field">
-          <label :for="ids.order_number">Order number</label>
-          <input
-            :id="ids.order_number"
-            v-model="form.order_number"
-            name="order_number"
-            type="text"
-            class="input--code"
-            autocomplete="off"
-            :maxlength="RULES.orderNumber.max"
-            :aria-invalid="invalidAttr('order_number')"
-            :aria-describedby="describedBy('order_number', orderNumberHintId)"
-            placeholder="e.g. PO-2026-2001"
-            @input="clearFieldError('order_number')"
-          />
-          <p :id="orderNumberHintId" class="field-hint">Optional. Leave blank to generate one.</p>
-          <p v-if="fieldErrors.order_number" :id="errorId('order_number')" class="field-error">
-            {{ fieldErrors.order_number }}
-          </p>
-        </div>
+          <div class="field">
+            <label :for="ids.order_number" class="field-label">Order number</label>
+            <input
+              :id="ids.order_number"
+              v-model="form.order_number"
+              name="order_number"
+              type="text"
+              class="input input--code"
+              autocomplete="off"
+              :maxlength="RULES.orderNumber.max"
+              :aria-invalid="invalidAttr('order_number')"
+              :aria-describedby="describedBy('order_number', orderNumberHintId)"
+              placeholder="e.g. PO-2026-2001"
+              @input="clearFieldError('order_number')"
+            />
+            <p :id="orderNumberHintId" class="field-hint">Optional. Leave blank to generate one.</p>
+            <p v-if="fieldErrors.order_number" :id="errorId('order_number')" class="field-error">
+              {{ fieldErrors.order_number }}
+            </p>
+          </div>
 
-        <div class="field">
-          <label :for="ids.quantity">
-            Quantity <span class="required-mark" aria-hidden="true">*</span>
-          </label>
-          <input
-            :id="ids.quantity"
-            v-model.number="form.quantity"
-            name="quantity"
-            type="number"
-            inputmode="numeric"
-            required
-            step="1"
-            :min="RULES.quantity.min"
-            :max="RULES.quantity.max"
-            :aria-invalid="invalidAttr('quantity')"
-            :aria-describedby="describedBy('quantity')"
-            @input="clearFieldError('quantity')"
-          />
-          <p v-if="fieldErrors.quantity" :id="errorId('quantity')" class="field-error">
-            {{ fieldErrors.quantity }}
-          </p>
+          <div class="field">
+            <label :for="ids.quantity" class="field-label">
+              Quantity <span class="required-mark" aria-hidden="true">*</span>
+            </label>
+            <input
+              :id="ids.quantity"
+              v-model.number="form.quantity"
+              name="quantity"
+              type="number"
+              class="input"
+              inputmode="numeric"
+              required
+              step="1"
+              :min="RULES.quantity.min"
+              :max="RULES.quantity.max"
+              :aria-invalid="invalidAttr('quantity')"
+              :aria-describedby="describedBy('quantity')"
+              @input="clearFieldError('quantity')"
+            />
+            <p v-if="fieldErrors.quantity" :id="errorId('quantity')" class="field-error">
+              {{ fieldErrors.quantity }}
+            </p>
+          </div>
         </div>
+      </fieldset>
 
-        <div class="field">
-          <label :for="ids.workstation">Workstation</label>
-          <input
-            :id="ids.workstation"
-            v-model="form.workstation"
-            name="workstation"
-            type="text"
-            autocomplete="off"
-            :list="workstationListId"
-            placeholder="Choose or type a station"
-            :maxlength="RULES.workstation.max"
-            :aria-invalid="invalidAttr('workstation')"
-            :aria-describedby="describedBy('workstation')"
-            @input="clearFieldError('workstation')"
-          />
-          <datalist :id="workstationListId">
-            <option v-for="workstation in WORKSTATION_SUGGESTIONS" :key="workstation" :value="workstation" />
-          </datalist>
-          <p v-if="fieldErrors.workstation" :id="errorId('workstation')" class="field-error">
-            {{ fieldErrors.workstation }}
-          </p>
-        </div>
+      <fieldset class="form-group">
+        <legend class="form-group__legend">Scheduling</legend>
+        <div class="form-grid">
+          <div class="field">
+            <label :for="ids.workstation" class="field-label">Workstation</label>
+            <input
+              :id="ids.workstation"
+              v-model="form.workstation"
+              name="workstation"
+              type="text"
+              class="input"
+              autocomplete="off"
+              :list="workstationListId"
+              placeholder="Choose or type a station"
+              :maxlength="RULES.workstation.max"
+              :aria-invalid="invalidAttr('workstation')"
+              :aria-describedby="describedBy('workstation')"
+              @input="clearFieldError('workstation')"
+            />
+            <datalist :id="workstationListId">
+              <option v-for="workstation in WORKSTATION_SUGGESTIONS" :key="workstation" :value="workstation" />
+            </datalist>
+            <p v-if="fieldErrors.workstation" :id="errorId('workstation')" class="field-error">
+              {{ fieldErrors.workstation }}
+            </p>
+          </div>
 
-        <div class="field">
-          <label :for="ids.priority_tier">
-            Priority tier <span class="required-mark" aria-hidden="true">*</span>
-          </label>
-          <select
-            :id="ids.priority_tier"
-            v-model="form.priority_tier"
-            name="priority_tier"
-            required
-            :aria-invalid="invalidAttr('priority_tier')"
-            :aria-describedby="describedBy('priority_tier')"
-            @change="clearFieldError('priority_tier')"
-          >
-            <option v-for="tier in PRIORITY_TIER_OPTIONS" :key="tier.value" :value="tier.value">
-              {{ tier.label }}
-            </option>
-          </select>
-          <p v-if="fieldErrors.priority_tier" :id="errorId('priority_tier')" class="field-error">
-            {{ fieldErrors.priority_tier }}
-          </p>
-        </div>
+          <div class="field">
+            <label :for="ids.priority_tier" class="field-label">
+              Planner priority <span class="required-mark" aria-hidden="true">*</span>
+            </label>
+            <select
+              :id="ids.priority_tier"
+              v-model="form.priority_tier"
+              name="priority_tier"
+              class="input"
+              required
+              :aria-invalid="invalidAttr('priority_tier')"
+              :aria-describedby="describedBy('priority_tier', plannerPriorityHintId)"
+              @change="clearFieldError('priority_tier')"
+            >
+              <option v-for="tier in PRIORITY_TIER_OPTIONS" :key="tier.value" :value="tier.value">
+                {{ tier.label }}
+              </option>
+            </select>
+            <p :id="plannerPriorityHintId" class="field-hint">
+              How urgent this order is. It is combined with the due date, quantity and status to
+              rank orders.
+            </p>
+            <p v-if="fieldErrors.priority_tier" :id="errorId('priority_tier')" class="field-error">
+              {{ fieldErrors.priority_tier }}
+            </p>
+          </div>
 
-        <div class="field">
-          <label :for="ids.due_date">
-            Due date <span class="required-mark" aria-hidden="true">*</span>
-          </label>
-          <input
-            :id="ids.due_date"
-            v-model="form.due_date"
-            name="due_date"
-            type="date"
-            required
-            :aria-invalid="invalidAttr('due_date')"
-            :aria-describedby="describedBy('due_date', dueDateIsPast ? dueDateHintId : null)"
-            @input="clearFieldError('due_date')"
-          />
-          <p
-            v-if="dueDateIsPast"
-            :id="dueDateHintId"
-            class="field-hint field-hint--warning"
-            data-testid="past-due-hint"
-          >
-            This date has passed, so the order will start out overdue.
-          </p>
-          <p v-if="fieldErrors.due_date" :id="errorId('due_date')" class="field-error">
-            {{ fieldErrors.due_date }}
-          </p>
+          <div class="field">
+            <label :for="ids.due_date" class="field-label">
+              Due date <span class="required-mark" aria-hidden="true">*</span>
+            </label>
+            <input
+              :id="ids.due_date"
+              v-model="form.due_date"
+              name="due_date"
+              type="date"
+              class="input"
+              required
+              :aria-invalid="invalidAttr('due_date')"
+              :aria-describedby="describedBy('due_date', dueDateIsPast ? dueDateHintId : null)"
+              @input="clearFieldError('due_date')"
+            />
+            <p
+              v-if="dueDateIsPast"
+              :id="dueDateHintId"
+              class="field-hint field-hint--warning"
+              data-testid="past-due-hint"
+            >
+              This date has passed, so the order will start out overdue.
+            </p>
+            <p v-if="fieldErrors.due_date" :id="errorId('due_date')" class="field-error">
+              {{ fieldErrors.due_date }}
+            </p>
+          </div>
         </div>
+      </fieldset>
 
-        <div class="field field--full">
-          <label :for="ids.notes">Shop-floor notes</label>
-          <textarea
-            :id="ids.notes"
-            v-model="form.notes"
-            name="notes"
-            rows="2"
-            :maxlength="RULES.notes.max"
-            :aria-invalid="invalidAttr('notes')"
-            :aria-describedby="describedBy('notes', notesCountId)"
-            placeholder="Tooling, QA tolerance, or packaging instructions..."
-            @input="clearFieldError('notes')"
-          ></textarea>
-          <p :id="notesCountId" class="field-hint">
-            {{ form.notes.length }} / {{ RULES.notes.max }} characters
-          </p>
-          <p v-if="fieldErrors.notes" :id="errorId('notes')" class="field-error">
-            {{ fieldErrors.notes }}
-          </p>
-        </div>
+      <div class="field">
+        <label :for="ids.notes" class="field-label">Shop-floor notes</label>
+        <textarea
+          :id="ids.notes"
+          v-model="form.notes"
+          name="notes"
+          class="input"
+          rows="2"
+          :maxlength="RULES.notes.max"
+          :aria-invalid="invalidAttr('notes')"
+          :aria-describedby="describedBy('notes', notesCountId)"
+          placeholder="Tooling, QA tolerance, or packaging instructions..."
+          @input="clearFieldError('notes')"
+        ></textarea>
+        <p :id="notesCountId" class="field-hint">
+          {{ form.notes.length }} / {{ RULES.notes.max }} characters
+        </p>
+        <p v-if="fieldErrors.notes" :id="errorId('notes')" class="field-error">
+          {{ fieldErrors.notes }}
+        </p>
       </div>
 
       <div class="form-actions">
-        <button type="button" class="btn-secondary" :disabled="submitting" @click="handleClear">
+        <button type="button" class="btn btn--secondary" :disabled="submitting" @click="handleClear">
           Clear
         </button>
-        <button type="submit" class="btn-primary" :disabled="submitting">
+        <button type="submit" class="btn btn--primary" :disabled="submitting">
           {{ submitting ? 'Creating...' : 'Create order' }}
         </button>
       </div>
@@ -347,83 +367,59 @@ defineExpose({ reset, focusFirstField });
 
 <style scoped>
 .order-form-card {
-  background: #ffffff;
-  border: 1px solid #e2e8f0;
-  border-radius: 12px;
-  padding: 1.25rem;
-  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.05);
-}
-
-.order-form-card__header h2 {
-  margin: 0;
-  font-size: 1.05rem;
-  color: #0f172a;
+  padding: var(--space-6);
 }
 
 .order-form-card__header p {
-  margin: 0.25rem 0 1rem;
-  font-size: 0.85rem;
-  color: #475569;
+  margin: var(--space-1) 0 var(--space-5);
+  font-size: var(--text-sm);
+  color: var(--color-text-secondary);
+}
+
+.order-form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-5);
 }
 
 .form-alert {
-  background: #fef2f2;
-  color: #b91c1c;
-  border: 1px solid #fecaca;
-  border-radius: 8px;
-  padding: 0.6rem 0.75rem;
-  font-size: 0.85rem;
-  margin-bottom: 0.9rem;
+  padding: var(--space-3);
+  background-color: var(--color-danger-soft);
+  color: var(--color-danger);
+  border: 1px solid var(--color-danger-border);
+  border-radius: var(--radius-sm);
+  font-size: var(--text-sm);
+}
+
+.form-group {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  min-width: 0;
+}
+
+.form-group__legend {
+  padding: 0;
+  margin-bottom: var(--space-3);
+  font-size: var(--text-sm);
+  font-weight: 700;
+  color: var(--color-text-secondary);
 }
 
 .form-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
-  gap: 0.85rem;
+  grid-template-columns: repeat(auto-fit, minmax(13rem, 1fr));
+  gap: var(--space-4);
 }
 
 .field {
   display: flex;
   flex-direction: column;
-  gap: 0.3rem;
-}
-
-.field--full {
-  grid-column: 1 / -1;
-}
-
-.field label {
-  font-size: 0.78rem;
-  font-weight: 600;
-  color: #334155;
+  gap: var(--space-1);
 }
 
 .required-mark {
-  color: #b91c1c;
-}
-
-.field input,
-.field select,
-.field textarea {
-  padding: 0.5rem 0.65rem;
-  border: 1px solid #cbd5e1;
-  border-radius: 8px;
-  font-size: 0.88rem;
-  font-family: inherit;
-  color: #0f172a;
-  background-color: #ffffff;
-}
-
-.field input:focus,
-.field select:focus,
-.field textarea:focus {
-  outline: 2px solid #0369a1;
-  outline-offset: -1px;
-  border-color: #0369a1;
-}
-
-.field [aria-invalid='true'] {
-  border-color: #dc2626;
+  color: var(--color-danger);
 }
 
 .input--code {
@@ -437,58 +433,38 @@ defineExpose({ reset, focusFirstField });
 .field-hint,
 .field-error {
   margin: 0;
-  font-size: 0.76rem;
+  font-size: var(--text-sm);
 }
 
 .field-hint {
-  color: #475569;
+  color: var(--color-text-secondary);
 }
 
 .field-hint--warning {
-  color: #b45309;
+  color: var(--color-warning);
   font-weight: 600;
 }
 
 .field-error {
-  color: #b91c1c;
+  color: var(--color-danger);
   font-weight: 600;
 }
 
 .form-actions {
   display: flex;
   justify-content: flex-end;
-  gap: 0.65rem;
-  margin-top: 1rem;
+  gap: var(--space-3);
+  padding-top: var(--space-4);
+  border-top: 1px solid var(--color-border);
 }
 
-.btn-primary,
-.btn-secondary {
-  padding: 0.52rem 1rem;
-  border-radius: 8px;
-  font-size: 0.86rem;
-  font-weight: 600;
-  cursor: pointer;
-  border: 1px solid transparent;
-}
+@media (max-width: 480px) {
+  .order-form-card {
+    padding: var(--space-4);
+  }
 
-.btn-primary {
-  background-color: #0f172a;
-  color: #ffffff;
-}
-
-.btn-primary:hover:not(:disabled) {
-  background-color: #1e293b;
-}
-
-.btn-secondary {
-  background-color: #f8fafc;
-  color: #334155;
-  border-color: #cbd5e1;
-}
-
-.btn-primary:disabled,
-.btn-secondary:disabled {
-  opacity: 0.6;
-  cursor: not-allowed;
+  .form-actions .btn {
+    flex: 1;
+  }
 }
 </style>

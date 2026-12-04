@@ -4,6 +4,7 @@ import { createPinia } from 'pinia';
 import App from '../src/App.vue';
 import { setAccessToken, setUnauthorizedHandler } from '../src/api/httpClient.js';
 import { SESSION_STORAGE_KEY, useAuthStore } from '../src/stores/auth.js';
+import { useOrdersStore } from '../src/stores/orders.js';
 
 function jsonResponse(status, body) {
   return {
@@ -148,6 +149,52 @@ describe('App sign-in flow', () => {
 
     expect(isShowingDashboard()).toBe(false);
     expect(wrapper.get('[role="status"]').text()).toBe('Your session has expired. Please sign in again.');
+  });
+
+  it('says when the list was last loaded', async () => {
+    await startApp();
+    expect(wrapper.find('[data-testid="last-updated"]').exists()).toBe(false);
+
+    await signIn();
+
+    const note = wrapper.get('[data-testid="last-updated"]');
+    expect(note.text()).toMatch(/^Last updated \S/);
+    expect(Number.isNaN(Date.parse(note.get('time').attributes('datetime')))).toBe(false);
+  });
+
+  it('filters the list by status when a summary card is chosen, and clears it on a second click', async () => {
+    await startApp();
+    await signIn();
+
+    await wrapper.get('[data-testid="kpi-in_progress"]').trigger('click');
+    await flushPromises();
+
+    expect(orderRequests().at(-1)[0]).toContain('status=in_progress');
+    expect(wrapper.get('[data-testid="status-filter-trigger"]').text()).toContain('In Progress');
+
+    await wrapper.get('[data-testid="kpi-in_progress"]').trigger('click');
+    await flushPromises();
+
+    expect(orderRequests().at(-1)[0]).not.toContain('status=');
+  });
+
+  it('makes room at the end of the page while an error message shows, until it is dismissed', async () => {
+    await startApp();
+    await signIn();
+    const shell = () => wrapper.get('.dashboard-shell');
+    expect(shell().classes()).not.toContain('dashboard-shell--error-shown');
+
+    useOrdersStore(pinia).error = 'Failed to update order status.';
+    await flushPromises();
+
+    expect(wrapper.get('.toast--error[role="alert"]').text()).toContain('Failed to update order status.');
+    expect(shell().classes()).toContain('dashboard-shell--error-shown');
+
+    await wrapper.findAll('button').find((button) => button.text() === 'Dismiss').trigger('click');
+    await flushPromises();
+
+    expect(wrapper.find('.toast--error').exists()).toBe(false);
+    expect(shell().classes()).not.toContain('dashboard-shell--error-shown');
   });
 
   it('starts with a clean board after signing back in', async () => {

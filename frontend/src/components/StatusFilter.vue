@@ -122,8 +122,14 @@ onBeforeUnmount(() => {
       @click="togglePanel"
     >
       <span class="sr-only">Status filter: </span>
-      <span>{{ triggerLabel }}</span>
-      <span class="status-filter__caret" aria-hidden="true">▾</span>
+      <span class="status-filter__label">{{ triggerLabel }}</span>
+      <svg class="status-filter__caret" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
+        <path
+          fill-rule="evenodd"
+          d="M5.23 7.21a.75.75 0 0 1 1.06.02L10 11.17l3.71-3.94a.75.75 0 1 1 1.08 1.04l-4.25 4.5a.75.75 0 0 1-1.08 0l-4.25-4.5a.75.75 0 0 1 .02-1.06z"
+          clip-rule="evenodd"
+        />
+      </svg>
     </button>
 
     <!-- tabindex="-1" lets a click on empty panel space keep focus inside the dropdown,
@@ -186,43 +192,55 @@ onBeforeUnmount(() => {
   position: relative;
 }
 
+/* Looks like the other filter fields (see .input in base.css). */
 .status-filter__trigger {
-  display: inline-flex;
+  display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 0.5rem;
-  min-width: 150px;
-  padding: 0.48rem 0.7rem;
-  border: 1px solid #cbd5e1;
-  border-radius: 8px;
-  background: #ffffff;
-  font-family: inherit;
-  font-size: 0.86rem;
-  color: #0f172a;
+  gap: var(--space-2);
+  width: 100%;
+  min-height: var(--control-height);
+  padding: var(--space-2) 0.6rem var(--space-2) var(--space-3);
+  border: 1px solid var(--color-border-input);
+  border-radius: var(--radius-sm);
+  background-color: var(--color-surface);
+  font-size: var(--text-md);
+  line-height: var(--leading-tight);
+  color: var(--color-text);
+  text-align: left;
   cursor: pointer;
 }
 
-.status-filter__trigger:focus-visible {
-  outline: 2px solid #0284c7;
-  outline-offset: 1px;
+/* A long selection is cut short on screen; the button's full name is still read out. */
+.status-filter__label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.status-filter__trigger[aria-expanded='true'] {
+  border-color: var(--color-focus);
 }
 
 .status-filter__caret {
-  font-size: 0.75rem;
-  color: #64748b;
+  width: 1.1rem;
+  height: 1.1rem;
+  flex-shrink: 0;
+  color: var(--color-text-secondary);
 }
 
 .status-filter__panel {
   position: absolute;
-  top: calc(100% + 4px);
+  top: calc(100% + var(--space-1));
   left: 0;
   z-index: 20;
-  min-width: 230px;
-  padding: 0.5rem;
-  background: #ffffff;
-  border: 1px solid #e2e8f0;
-  border-radius: 10px;
-  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.12);
+  min-width: 15rem;
+  padding: var(--space-2);
+  background-color: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-overlay);
 }
 
 .status-filter__panel:focus {
@@ -232,7 +250,7 @@ onBeforeUnmount(() => {
 .status-filter__fieldset {
   display: flex;
   flex-direction: column;
-  gap: 0.15rem;
+  gap: 0.125rem;
   margin: 0;
   padding: 0;
   border: 0;
@@ -240,56 +258,54 @@ onBeforeUnmount(() => {
 
 .status-filter__presets {
   display: flex;
-  gap: 0.4rem;
-  padding: 0.15rem 0.25rem 0.45rem;
-  margin-bottom: 0.25rem;
-  border-bottom: 1px solid #f1f5f9;
+  gap: var(--space-2);
+  padding: 0 0 var(--space-2);
+  margin-bottom: var(--space-1);
+  border-bottom: 1px solid var(--color-border);
 }
 
 .status-filter__preset {
+  min-height: var(--control-height-sm);
+  padding: 0 var(--space-2);
   background: none;
   border: none;
-  padding: 0.15rem 0.25rem;
-  font-family: inherit;
-  font-size: 0.8rem;
+  border-radius: var(--radius-sm);
+  font-size: var(--text-sm);
   font-weight: 600;
-  color: #0369a1;
+  color: var(--color-action);
   cursor: pointer;
 }
 
 .status-filter__preset:hover {
+  color: var(--color-action-hover);
   text-decoration: underline;
 }
 
 .status-filter__option {
   display: flex;
   align-items: center;
-  gap: 0.55rem;
-  padding: 0.35rem 0.4rem;
-  border-radius: 6px;
+  gap: var(--space-3);
+  min-height: 2.25rem;
+  padding: var(--space-1) var(--space-2);
+  border-radius: var(--radius-sm);
   cursor: pointer;
 }
 
 .status-filter__option:hover {
-  background: #f8fafc;
+  background-color: var(--color-bg);
+}
+
+.status-filter__option input {
+  width: 1rem;
+  height: 1rem;
+  margin: 0;
+  accent-color: var(--color-action);
 }
 
 .status-filter__count {
   margin-left: auto;
-  font-size: 0.8rem;
-  color: #64748b;
+  font-size: var(--text-sm);
+  color: var(--color-text-secondary);
   font-variant-numeric: tabular-nums;
-}
-
-.sr-only {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  padding: 0;
-  margin: -1px;
-  overflow: hidden;
-  clip: rect(0, 0, 0, 0);
-  white-space: nowrap;
-  border: 0;
 }
 </style>

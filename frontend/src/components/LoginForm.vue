@@ -77,9 +77,10 @@ onMounted(() => {
       <p v-else-if="notice" class="login-notice" role="status">{{ notice }}</p>
 
       <div class="field">
-        <label for="login-username">Username</label>
+        <label for="login-username" class="field-label">Username</label>
         <input
           id="login-username"
+          class="input"
           ref="usernameRef"
           v-model="username"
           name="username"
@@ -98,9 +99,10 @@ onMounted(() => {
       </div>
 
       <div class="field">
-        <label for="login-password">Password</label>
+        <label for="login-password" class="field-label">Password</label>
         <input
           id="login-password"
+          class="input"
           ref="passwordRef"
           v-model="password"
           name="password"
@@ -120,7 +122,7 @@ onMounted(() => {
         </label>
       </div>
 
-      <button type="submit" class="btn-primary" :disabled="submitting">
+      <button type="submit" class="btn btn--primary login-submit" :disabled="submitting">
         {{ submitting ? 'Signing in...' : 'Sign in' }}
       </button>
     </form>
@@ -133,110 +135,81 @@ onMounted(() => {
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 1.5rem 1rem;
+  padding: var(--space-6) var(--space-4);
 }
 
 .login-card {
   width: 100%;
-  max-width: 400px;
-  background: #ffffff;
-  border: 1px solid #e2e8f0;
-  border-radius: 12px;
-  padding: 1.75rem 1.5rem;
-  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.05);
+  max-width: 25rem;
   display: flex;
   flex-direction: column;
-  gap: 1rem;
+  gap: var(--space-4);
+  padding: var(--space-8) var(--space-6);
+  background-color: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-card);
 }
 
 .login-brand {
   margin: 0;
-  font-size: 0.78rem;
-  font-weight: 700;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-  color: #64748b;
+  font-size: var(--text-sm);
+  font-weight: 600;
+  color: var(--color-text-secondary);
 }
 
 .login-card h1 {
-  margin: -0.5rem 0 0;
-  font-size: 1.5rem;
-  letter-spacing: -0.02em;
+  margin: calc(var(--space-2) * -1) 0 0;
+  font-size: var(--text-xl);
+  line-height: var(--leading-tight);
 }
 
 .login-intro {
-  margin: -0.5rem 0 0;
-  font-size: 0.9rem;
-  color: #475569;
+  margin: calc(var(--space-2) * -1) 0 0;
+  color: var(--color-text-secondary);
 }
 
 .login-alert,
 .login-notice {
   margin: 0;
-  border-radius: 8px;
-  padding: 0.6rem 0.75rem;
-  font-size: 0.88rem;
+  padding: var(--space-3);
+  border-radius: var(--radius-sm);
+  font-size: var(--text-sm);
 }
 
 .login-alert {
-  background: #fef2f2;
-  color: #b91c1c;
-  border: 1px solid #fecaca;
+  background-color: var(--color-danger-soft);
+  color: var(--color-danger);
+  border: 1px solid var(--color-danger-border);
 }
 
 .login-notice {
-  background: #f0f9ff;
-  color: #075985;
-  border: 1px solid #bae6fd;
+  background-color: var(--color-action-soft);
+  color: var(--color-action-hover);
+  border: 1px solid var(--color-action-border);
 }
 
 .field {
   display: flex;
   flex-direction: column;
-  gap: 0.35rem;
-}
-
-.field > label {
-  font-size: 0.82rem;
-  font-weight: 600;
-  color: #334155;
-}
-
-/* 16px text stops mobile browsers zooming in when a field is focused. */
-.field input:not([type='checkbox']) {
-  padding: 0.6rem 0.7rem;
-  border: 1px solid #cbd5e1;
-  border-radius: 8px;
-  font-size: 1rem;
-  font-family: inherit;
-  color: #0f172a;
-  background-color: #ffffff;
-}
-
-.field input:not([type='checkbox']):focus {
-  outline: 2px solid #0369a1;
-  outline-offset: -1px;
-  border-color: #0369a1;
-}
-
-.field [aria-invalid='true'] {
-  border-color: #dc2626;
+  gap: var(--space-1);
 }
 
 .field-error {
   margin: 0;
-  font-size: 0.8rem;
+  font-size: var(--text-sm);
   font-weight: 600;
-  color: #b91c1c;
+  color: var(--color-danger);
 }
 
 .checkbox {
   display: inline-flex;
   align-items: center;
-  gap: 0.45rem;
+  gap: var(--space-2);
   align-self: flex-start;
-  font-size: 0.85rem;
-  color: #334155;
+  min-height: var(--control-height-sm);
+  font-size: var(--text-sm);
+  color: var(--color-text);
   cursor: pointer;
 }
 
@@ -244,30 +217,11 @@ onMounted(() => {
   width: 1rem;
   height: 1rem;
   margin: 0;
+  accent-color: var(--color-action);
 }
 
-.btn-primary {
-  padding: 0.65rem 1rem;
-  border-radius: 8px;
-  font-size: 0.95rem;
-  font-weight: 600;
-  cursor: pointer;
-  border: 1px solid #0f172a;
-  background-color: #0f172a;
-  color: #ffffff;
-}
-
-.btn-primary:hover:not(:disabled) {
-  background-color: #1e293b;
-}
-
-.btn-primary:focus-visible {
-  outline: 2px solid #0369a1;
-  outline-offset: 2px;
-}
-
-.btn-primary:disabled {
-  opacity: 0.6;
-  cursor: not-allowed;
+.login-submit {
+  width: 100%;
+  font-size: var(--text-md);
 }
 </style>

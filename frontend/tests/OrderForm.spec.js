@@ -100,6 +100,16 @@ describe('OrderForm.vue', () => {
     expect(payload.workstation).toBe('');
   });
 
+  it('calls the tier "Planner priority" and explains it beside the field', () => {
+    mountForm();
+    const select = field('priority_tier');
+
+    expect(wrapper.get(`label[for="${select.attributes('id')}"]`).text()).toContain('Planner priority');
+    expect(wrapper.get(`[id="${select.attributes('aria-describedby')}"]`).text()).toContain(
+      'How urgent this order is.',
+    );
+  });
+
   it('marks SKU and workstation as optional', () => {
     mountForm();
 

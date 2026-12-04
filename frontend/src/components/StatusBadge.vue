@@ -30,50 +30,52 @@ const meta = computed(() => {
 .status-badge {
   display: inline-flex;
   align-items: center;
-  gap: 0.4rem;
-  padding: 0.25rem 0.65rem;
-  border-radius: 999px;
-  font-size: 0.78rem;
-  font-weight: 600;
-  line-height: 1.2;
-  white-space: nowrap;
+  gap: 0.375rem;
+  padding: 0.1875rem 0.625rem;
   border: 1px solid transparent;
+  border-radius: var(--radius-pill);
+  font-size: var(--text-xs);
+  font-weight: 600;
+  line-height: var(--leading-tight);
+  white-space: nowrap;
 }
 
 .status-badge__dot {
-  width: 0.45rem;
-  height: 0.45rem;
+  width: 0.5rem;
+  height: 0.5rem;
   border-radius: 50%;
   background-color: currentColor;
 }
 
+/* Colour follows the design rule: blue = moving, amber = waiting on something,
+   green = done; not started and cancelled stay neutral (outlined vs filled). */
 .status-badge--pending {
-  background-color: #eef2ff;
-  color: #3730a3;
-  border-color: #c7d2fe;
+  background-color: var(--color-surface);
+  color: #334155;
+  border-color: var(--color-border-input);
 }
 
 .status-badge--in-progress {
-  background-color: #ecfeff;
-  color: #0e7490;
-  border-color: #a5f3fc;
+  background-color: var(--color-action-soft);
+  color: var(--color-action);
+  border-color: var(--color-action-border);
 }
 
 .status-badge--on-hold {
-  background-color: #fffbeb;
-  color: #b45309;
-  border-color: #fde68a;
+  background-color: var(--color-warning-soft);
+  color: var(--color-warning);
+  border-color: var(--color-warning-border);
 }
 
 .status-badge--completed {
-  background-color: #ecfdf5;
-  color: #047857;
-  border-color: #a7f3d0;
+  background-color: var(--color-success-soft);
+  color: var(--color-success);
+  border-color: var(--color-success-border);
 }
 
 .status-badge--cancelled {
-  background-color: #f1f5f9;
-  color: #475569;
-  border-color: #cbd5e1;
+  background-color: var(--color-surface-muted);
+  color: var(--color-text-secondary);
+  border-color: var(--color-border);
 }
 </style>

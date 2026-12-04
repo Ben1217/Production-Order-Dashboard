@@ -79,6 +79,8 @@ export const useOrdersStore = defineStore('orders', () => {
   const error = ref(null);
   /** Confirmation of the last successful change, for a polite status message. */
   const notice = ref(null);
+  /** When the order list last loaded successfully (a Date); null before the first load. */
+  const lastLoadedAt = ref(null);
 
   const hasActiveFilters = computed(
     () =>
@@ -125,6 +127,7 @@ export const useOrdersStore = defineStore('orders', () => {
       orders.value = result.orders;
       summary.value = result.summary;
       pagination.value = result.pagination;
+      lastLoadedAt.value = new Date();
       // The server clamps a page past the end (e.g. after deleting the last row on it).
       if (result.pagination.page !== filters.value.page) {
         filters.value = { ...filters.value, page: result.pagination.page };
@@ -303,6 +306,7 @@ export const useOrdersStore = defineStore('orders', () => {
     loadError.value = null;
     error.value = null;
     notice.value = null;
+    lastLoadedAt.value = null;
   }
 
   return {
@@ -317,6 +321,7 @@ export const useOrdersStore = defineStore('orders', () => {
     loadError,
     error,
     notice,
+    lastLoadedAt,
     hasActiveFilters,
     loadOrders,
     addOrder,

@@ -8,7 +8,16 @@ describe('PriorityScoreHelp.vue', () => {
 
     const details = wrapper.get('details');
     expect(details.attributes('open')).toBeUndefined();
-    expect(details.get('summary').text()).toBe('How is the priority score calculated?');
+    expect(details.get('summary').text()).toBe('What does priority mean?');
+  });
+
+  it('explains the score in plain words before the formula', () => {
+    const wrapper = mount(PriorityScoreHelp);
+
+    const paragraphs = wrapper.findAll('p').map((paragraph) => paragraph.text());
+    expect(paragraphs[0]).toContain('The higher the score, the sooner it should be worked on.');
+    expect(paragraphs[0]).toContain('not ranked');
+    expect(paragraphs.findIndex((text) => text.startsWith('Score ='))).toBeGreaterThan(0);
   });
 
   it('lists every priority level with its score range', () => {

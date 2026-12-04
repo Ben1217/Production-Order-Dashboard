@@ -1,0 +1,95 @@
+/*
+ * Design tokens: the single source for colour, type, spacing, shape and motion.
+ * Components use these variables instead of raw values, so the look stays consistent.
+ *
+ * Colour rule: colour means "look here" or "click here".
+ *   Blue (action) = something to click. Red (danger) = late, critical or destructive.
+ *   Amber (warning) = on hold or needs a check. Green (success) = done.
+ *   Everything else stays neutral slate.
+ * Every text colour below meets WCAG AA (4.5:1) on the surfaces it is used with.
+ */
+:root {
+  /* Surfaces and borders */
+  --color-bg: #f8fafc;
+  --color-surface: #ffffff;
+  --color-surface-muted: #f1f5f9;
+  --color-border: #e2e8f0;
+  --color-border-strong: #cbd5e1;
+  /* Form-control outlines need 3:1 against white (WCAG 1.4.11): this is 3.46:1. */
+  --color-border-input: #7c8ba1;
+
+  /* Text */
+  --color-text: #0f172a;
+  --color-text-secondary: #475569;
+  /* 4.76:1 on white but only 4.34:1 on --color-surface-muted: use secondary text there. */
+  --color-text-muted: #64748b;
+  --color-text-on-action: #ffffff;
+
+  /* Action (the one "click here" colour) */
+  --color-action: #0369a1;
+  --color-action-hover: #075985;
+  --color-action-soft: #f0f9ff;
+  --color-action-border: #bae6fd;
+
+  /* Danger: overdue, critical, destructive */
+  --color-danger: #b91c1c;
+  --color-danger-hover: #991b1b;
+  --color-danger-soft: #fef2f2;
+  --color-danger-border: #fecaca;
+  --color-danger-accent: #dc2626;
+
+  /* High priority (between neutral and danger) */
+  --color-high: #c2410c;
+  --color-high-soft: #fff7ed;
+
+  /* Warning: on hold, past-due warning */
+  --color-warning: #b45309;
+  --color-warning-soft: #fffbeb;
+  --color-warning-border: #fde68a;
+
+  /* Success: completed, confirmation */
+  --color-success: #047857;
+  --color-success-hover: #065f46;
+  --color-success-soft: #ecfdf5;
+  --color-success-border: #a7f3d0;
+
+  --color-focus: #0369a1;
+
+  /* Type: the device's own font, so nothing extra downloads */
+  --font-sans: system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+
+  --text-xs: 0.75rem; /* 12px: badges and captions, the minimum */
+  --text-sm: 0.875rem; /* 14px: table cells, buttons, hints */
+  --text-md: 1rem; /* 16px: body text and every input */
+  --text-lg: 1.125rem; /* 18px: section titles */
+  --text-xl: 1.5rem; /* 24px: page title */
+  --text-2xl: 1.875rem; /* 30px: summary numbers */
+
+  --leading-tight: 1.25;
+  --leading-normal: 1.5;
+
+  /* Spacing on a 4px base */
+  --space-1: 0.25rem;
+  --space-2: 0.5rem;
+  --space-3: 0.75rem;
+  --space-4: 1rem;
+  --space-5: 1.25rem;
+  --space-6: 1.5rem;
+  --space-8: 2rem;
+
+  /* Shape */
+  --radius-sm: 6px;
+  --radius-md: 10px;
+  --radius-pill: 999px;
+
+  --shadow-card: 0 1px 2px rgba(15, 23, 42, 0.06);
+  --shadow-overlay: 0 12px 32px rgba(15, 23, 42, 0.18);
+
+  /* Controls: 40px for page-level controls, 32px inside table rows */
+  --control-height: 2.5rem;
+  --control-height-sm: 2rem;
+
+  /* Motion: colour and fade only */
+  --duration-fast: 150ms;
+}

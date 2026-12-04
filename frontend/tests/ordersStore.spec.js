@@ -423,6 +423,33 @@ describe('orders store', () => {
     });
   });
 
+  describe('last loaded time', () => {
+    it('records when the list last loaded successfully', async () => {
+      vi.useFakeTimers();
+      vi.setSystemTime(new Date('2026-12-04T10:42:00Z'));
+      const store = useOrdersStore();
+      expect(store.lastLoadedAt).toBeNull();
+
+      await store.loadOrders();
+
+      expect(store.lastLoadedAt).toEqual(new Date('2026-12-04T10:42:00Z'));
+    });
+
+    it('keeps the previous time when a refresh fails', async () => {
+      vi.useFakeTimers();
+      vi.setSystemTime(new Date('2026-12-04T10:42:00Z'));
+      const store = useOrdersStore();
+      await store.loadOrders();
+      vi.setSystemTime(new Date('2026-12-04T10:50:00Z'));
+      vi.mocked(ordersApi.listOrders).mockRejectedValueOnce(apiError(500, 'Boom'));
+
+      await store.loadOrders();
+
+      expect(store.loadError).toBe('Boom');
+      expect(store.lastLoadedAt).toEqual(new Date('2026-12-04T10:42:00Z'));
+    });
+  });
+
   describe('reset (on sign-out)', () => {
     it('forgets the loaded orders, filters, and messages', async () => {
       const store = useOrdersStore();
@@ -441,6 +468,7 @@ describe('orders store', () => {
       expect(store.loadError).toBeNull();
       expect(store.notice).toBeNull();
       expect(store.loading).toBe(false);
+      expect(store.lastLoadedAt).toBeNull();
     });
 
     it('drops a response that arrives after the reset', async () => {

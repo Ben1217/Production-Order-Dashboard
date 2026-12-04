@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { mount } from '@vue/test-utils';
+import { flushPromises, mount } from '@vue/test-utils';
 import OrderTable from '../src/components/OrderTable.vue';
 
 const sampleOrders = [
@@ -89,6 +89,16 @@ function headerFor(wrapper, label) {
   return wrapper.findAll('th').find((th) => th.text().includes(label));
 }
 
+function confirmDialog(wrapper) {
+  return wrapper.find('[data-testid="confirm-dialog"]');
+}
+
+/** Presses one of the dialog's buttons: 'confirm' or 'cancel'. */
+async function answerDialog(wrapper, choice) {
+  await wrapper.get(`[data-testid="confirm-dialog-${choice}"]`).trigger('click');
+  await flushPromises();
+}
+
 describe('OrderTable.vue', () => {
   afterEach(() => {
     vi.restoreAllMocks();
@@ -153,7 +163,7 @@ describe('OrderTable.vue', () => {
       expect(rows[0].text()).toContain('CNC Aluminum Motor Housing');
       expect(rows[0].text()).toContain('1,200');
       expect(rows[0].text()).toContain('96');
-      expect(rows[0].text()).toContain('1d overdue');
+      expect(rows[0].text()).toContain('1 day overdue');
       expect(rows[0].get('[data-testid="status-badge"]').text()).toBe('Pending');
 
       expect(rows[1].get('[data-testid="status-badge"]').text()).toBe('In Progress');
@@ -169,20 +179,44 @@ describe('OrderTable.vue', () => {
     it('shows each priority score with its level in words, not by colour alone', () => {
       const rows = rowsOf(mountTable());
 
-      expect(rows.map((row) => row.get('[data-testid="priority-score"]').text())).toEqual(['96', '54', '0', '1']);
+      expect(rows.map((row) => row.get('[data-testid="priority-score"]').text())).toEqual(['96', '54', '—', '1']);
       expect(rows.map((row) => row.get('[data-testid="priority-level"]').text())).toEqual([
         'Critical',
         'Medium',
-        'None',
+        'Not ranked',
         'Low',
       ]);
     });
 
-    it('shows the planner-set tier separately from the computed level', () => {
+    it('says Not ranked for a closed order and hides its placeholder dash from screen readers', () => {
+      const closedRow = rowsOf(mountTable())[2];
+
+      expect(closedRow.get('[data-testid="priority-score"]').attributes('aria-hidden')).toBe('true');
+      expect(closedRow.get('[data-testid="priority-level"]').text()).toBe('Not ranked');
+      expect(rowsOf(mountTable())[0].get('[data-testid="priority-score"]').attributes('aria-hidden')).toBeUndefined();
+    });
+
+    it('shows the planner priority separately from the computed level', () => {
       const rows = rowsOf(mountTable());
 
-      expect(rows[0].get('[data-testid="priority-tier"]').text()).toBe('Urgent tier');
-      expect(rows[1].get('[data-testid="priority-tier"]').text()).toBe('Normal tier');
+      expect(rows[0].get('[data-testid="priority-tier"]').text()).toBe('Planner: Urgent');
+      expect(rows[1].get('[data-testid="priority-tier"]').text()).toBe('Planner: Normal');
+    });
+
+    it('shows due dates as readable dates, keeping the exact date for machines', () => {
+      const rows = rowsOf(mountTable());
+      const dueDate = rows[0].get('time');
+
+      expect(dueDate.text()).toBe('1 Dec 2026');
+      expect(dueDate.attributes('datetime')).toBe('2026-12-01');
+      expect(rows[1].text()).toContain('In 3 days');
+      expect(rows[2].text()).toContain('Closed');
+    });
+
+    it('marks only overdue rows', () => {
+      const rows = rowsOf(mountTable());
+
+      expect(rows.map((row) => row.classes().includes('order-row--overdue'))).toEqual([true, false, false, false]);
     });
 
     it('says Unassigned for an order without a workstation and leaves out an empty SKU', () => {
@@ -208,6 +242,32 @@ describe('OrderTable.vue', () => {
 
       const dueSortBtn = wrapper.findAll('button.sort-btn').find((b) => b.text().includes('Due Date'));
       await dueSortBtn.trigger('click');
+
+      expect(wrapper.emitted('sort-change')).toEqual([['due_date']]);
+    });
+
+    it('offers the same sortable columns in a Sort by list for the card layout', async () => {
+      const wrapper = mountTable({ sortBy: 'priority_score', sortDir: 'desc' });
+      const select = wrapper.get('.card-sort select');
+
+      expect(wrapper.get(`label[for="${select.attributes('id')}"]`).text()).toBe('Sort by');
+      expect(select.findAll('option').map((option) => option.element.value)).toEqual([
+        'priority_score',
+        'due_date',
+        'order_number',
+        'quantity',
+      ]);
+      await select.setValue('due_date');
+
+      expect(wrapper.emitted('sort-change')).toEqual([['due_date']]);
+    });
+
+    it('names the sort direction in words and reverses it on request', async () => {
+      const wrapper = mountTable({ sortBy: 'due_date', sortDir: 'asc' });
+      const directionButton = wrapper.get('[data-testid="sort-direction"]');
+
+      expect(directionButton.text()).toBe('Earliest first');
+      await directionButton.trigger('click');
 
       expect(wrapper.emitted('sort-change')).toEqual([['due_date']]);
     });
@@ -263,48 +323,88 @@ describe('OrderTable.vue', () => {
       );
     });
 
-    it('cancels an order only after the user confirms', async () => {
-      const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValueOnce(false).mockReturnValueOnce(true);
+    it('labels the cancel action "Cancel order" so it cannot be mistaken for closing something', () => {
+      const row = rowsOf(mountTable())[0];
+
+      expect(row.get('[data-testid="cancel-status-btn"]').text()).toBe('Cancel order');
+    });
+
+    it('cancels an order only after the user confirms in the dialog', async () => {
       const wrapper = mountTable();
       const cancelBtn = rowsOf(wrapper)[0].get('[data-testid="cancel-status-btn"]');
 
       await cancelBtn.trigger('click');
+      expect(confirmDialog(wrapper).text()).toContain('Cancel order PO-2026-1001?');
+      expect(confirmDialog(wrapper).text()).toContain('A cancelled order cannot be reopened.');
+      await answerDialog(wrapper, 'cancel');
       expect(wrapper.emitted('transition-status')).toBeUndefined();
+      expect(confirmDialog(wrapper).exists()).toBe(false);
 
       await cancelBtn.trigger('click');
-      expect(confirmSpy).toHaveBeenCalledWith(expect.stringContaining('Cancel order PO-2026-1001?'));
+      await answerDialog(wrapper, 'confirm');
       expect(wrapper.emitted('transition-status')).toEqual([[{ id: 1, status: 'cancelled' }]]);
+      expect(confirmDialog(wrapper).exists()).toBe(false);
     });
 
-    it('disables status actions for terminal orders and rows currently updating', () => {
+    it('disables every action on a row that is updating', () => {
       const rows = rowsOf(mountTable({ updatingIds: [1] }));
 
       expect(rows[0].get('[data-testid="primary-status-btn"]').attributes('disabled')).toBeDefined();
       expect(rows[0].get('[data-testid="hold-status-btn"]').attributes('disabled')).toBeDefined();
       expect(rows[0].get('[data-testid="cancel-status-btn"]').attributes('disabled')).toBeDefined();
       expect(rows[0].get('[data-testid="delete-order-btn"]').attributes('disabled')).toBeDefined();
+      expect(rows[1].get('[data-testid="primary-status-btn"]').attributes('disabled')).toBeUndefined();
+    });
 
-      const terminalBtn = rows[2].get('[data-testid="primary-status-btn"]');
-      expect(terminalBtn.text()).toBe('Done');
-      expect(terminalBtn.attributes('disabled')).toBeDefined();
-      expect(rows[2].find('[data-testid="hold-status-btn"]').exists()).toBe(false);
-      expect(rows[2].find('[data-testid="cancel-status-btn"]').exists()).toBe(false);
+    it('offers only Delete on a closed order, whose badge already shows its status', () => {
+      const closedRow = rowsOf(mountTable())[2];
+
+      expect(closedRow.find('[data-testid="primary-status-btn"]').exists()).toBe(false);
+      expect(closedRow.find('[data-testid="hold-status-btn"]').exists()).toBe(false);
+      expect(closedRow.find('[data-testid="cancel-status-btn"]').exists()).toBe(false);
+      expect(closedRow.get('[data-testid="delete-order-btn"]').attributes('disabled')).toBeUndefined();
+      expect(closedRow.get('[data-testid="status-badge"]').text()).toBe('Completed');
     });
   });
 
   describe('delete', () => {
-    it('deletes an order only after the user confirms', async () => {
-      const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValueOnce(false).mockReturnValueOnce(true);
+    it('deletes an order only after the user confirms in the dialog', async () => {
       const wrapper = mountTable();
       const deleteBtn = rowsOf(wrapper)[1].get('[data-testid="delete-order-btn"]');
 
       await deleteBtn.trigger('click');
+      expect(confirmDialog(wrapper).text()).toContain('Delete order PO-2026-1002?');
+      expect(confirmDialog(wrapper).text()).toContain('This cannot be undone.');
+      expect(wrapper.get('[data-testid="confirm-dialog-cancel"]').text()).toBe('Keep order');
+      await answerDialog(wrapper, 'cancel');
       expect(wrapper.emitted('delete-order')).toBeUndefined();
 
       await deleteBtn.trigger('click');
-      expect(confirmSpy).toHaveBeenLastCalledWith(
-        'Delete order PO-2026-1002? This cannot be undone.',
-      );
+      expect(wrapper.get('[data-testid="confirm-dialog-confirm"]').text()).toBe('Delete order');
+      await answerDialog(wrapper, 'confirm');
+      expect(wrapper.emitted('delete-order')).toEqual([[2]]);
+    });
+
+    it('keeps the order when the dialog is dismissed with Esc', async () => {
+      const wrapper = mountTable();
+
+      await rowsOf(wrapper)[1].get('[data-testid="delete-order-btn"]').trigger('click');
+      await confirmDialog(wrapper).trigger('cancel');
+      await flushPromises();
+
+      expect(wrapper.emitted('delete-order')).toBeUndefined();
+      expect(confirmDialog(wrapper).exists()).toBe(false);
+    });
+
+    it('reports a confirmed delete once, even if the confirm button is pressed twice', async () => {
+      const wrapper = mountTable();
+
+      await rowsOf(wrapper)[1].get('[data-testid="delete-order-btn"]').trigger('click');
+      const confirmButton = wrapper.get('[data-testid="confirm-dialog-confirm"]');
+      await confirmButton.trigger('click');
+      await confirmButton.trigger('click');
+      await flushPromises();
+
       expect(wrapper.emitted('delete-order')).toEqual([[2]]);
     });
   });
