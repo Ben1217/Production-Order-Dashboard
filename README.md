@@ -10,10 +10,19 @@ A shop-floor dashboard for scheduling and tracking production orders. Planners s
 
 | | URL | Status |
 | --- | --- | --- |
-| Frontend (Vercel) | _not deployed yet_ | Deployment is prepared but has not been run. See [Deployment](#deployment). |
-| Backend API (Render) | _not deployed yet_ | `render.yaml` is ready. Health check: `<api-url>/api/health` |
+| Frontend (Vercel) | https://production-order-dashboard-bay.vercel.app/ | Production deployment, calling the Render API below. Tested end to end on 2026-12-04 (see below). Deploy steps: [Deployment](#deployment). |
+| Backend API (Render) | https://production-order-api-mnxz.onrender.com | A Render web service (`production-order-api`, free plan, branch `main`) exists. Checked 2026-12-04: `GET /api/health` returned `200`, `GET /api/orders` without a token returned `401 AUTH_REQUIRED`, and a preflight from a foreign origin received no CORS approval. |
 
-These rows will hold real URLs only after the deployed app has been signed into and tested end to end. The same setup has been rehearsed on one machine; see [Deployment rehearsal](#deployment-rehearsal).
+**End-to-end test of the deployed app (2026-12-04, real browser, Chromium).** On the Vercel URL:
+
+- a wrong password was rejected ("Incorrect username or password.") and the production account signed in;
+- 9 orders loaded, and every API request went to the Render host (cross-origin, so the Render `CORS_ORIGIN` setting accepts the Vercel origin);
+- an order created from the brief's three fields (product, quantity, due date) got the next order number, `PO-2026-1010`;
+- **Start** moved it to In Progress with a score of 43, which matches the formula (Normal 25 + due in 5 days 8 + 120 units 5 + in progress 5);
+- a page reload kept the session;
+- the test order was then deleted (the board returned to its 9 orders) and sign-out returned to the sign-in page.
+
+Not covered by this test: the production credentials (held by the author, not in this repository), Safari or Firefox, and phone-sized screens on the live site (those were checked locally). The free Render plan sleeps when idle, so the first request after a pause can be slow (the health check above took 27 s).
 
 ---
 
@@ -143,11 +152,31 @@ If neither `AUTH_USERNAME` nor `AUTH_PASSWORD` is set and no account exists yet,
 | **`express-rate-limit`** | Limits failed sign-in attempts per client IP to slow password guessing. |
 | **Vue 3 + Pinia** | As requested. One Pinia store owns order state and another owns the session; components stay presentational and easy to test. |
 | **Vite + Vitest** | Fast dev server with an API proxy, and a test runner that shares the same config. |
-| **No UI library** | A handful of small accessible components keeps the built app at about 45 KB of gzipped JavaScript and 4 KB of CSS, and avoids fighting a library's markup for ARIA. |
+| **`cors`, `dotenv`** | `cors` applies the `CORS_ORIGIN` allow-list; `dotenv` loads `backend/.env` for local runs (values already in the environment win). |
+| **No UI library** | Small hand-written components on a shared set of design tokens (`frontend/src/styles/`) keep the production build at about 49 KB of gzipped JavaScript and 6 KB of CSS (`vite build`, 2026-12-04), and avoid fighting a library's markup for ARIA. |
 
 ---
 
 ## Architecture overview
+
+### System overview
+
+```text
+  Browser: Vue 3 single-page app (Pinia stores)
+      │  fetch('/api/...'), Authorization: Bearer <JWT>
+      │  locally: the Vite dev server (port 5173) proxies /api to port 3001
+      │  deployed: straight to VITE_API_BASE_URL, cross-origin (CORS allow-list)
+      ▼
+  Express API (Node.js, port 3001)      routes → controllers → services → repositories
+      │  parameterised SQL through node:sqlite
+      ▼
+  SQLite file (backend/data/production-orders.db)
+      tables: production_orders, users      schema: backend/src/db/schema.sql
+```
+
+- **The frontend** only talks to the API, through `api/httpClient.js`. It never touches the database, and it keeps no copy of the business rules: the API sends each order's score, level, overdue flag and allowed status changes.
+- **The API** validates every request, enforces the status lifecycle, computes the priority score on every read and returns one JSON error shape. Everything except `/api/health` and `/api/auth/login` needs a token.
+- **The database** is one SQLite file, created on start by running `schema.sql` (`CREATE TABLE IF NOT EXISTS`, so it is safe to repeat; there is no migration tool, so a future schema change needs a migration step), with 9 sample orders added when it is empty. The deployed variant of this picture is under [Deployment](#deployment).
 
 ### Backend: a layered request flow
 
@@ -173,9 +202,13 @@ Any thrown error → middleware/errorHandler.js → { "error": { "code", "messag
 - **`api/httpClient.js`** is the only code that calls `fetch`. It adds `Authorization: Bearer <token>`, turns every failure into an `ApiError` with a message the UI can show, and reports any 401 so the session can end.
 - **`stores/auth.js`** holds the session (token, username, expiry), signs in and out, signs the user out by itself when the token expires, and restores the session after a page reload.
 - **`stores/orders.js`** owns filters, the current page, loading and error state, and every order action. It debounces search by 300 ms, ignores responses to superseded requests, and is reset whenever the session changes, so nothing from one session shows in the next.
-- **Components:** `App.vue` (shows the sign-in form or the dashboard), `LoginForm`, `OrderForm`, `OrderTable`, `PriorityScoreHelp`, `StatusFilter`, `StatusToggleButton`, `StatusBadge`, `PaginationControls`.
+- **Components:** `App.vue` (shows the sign-in form or the dashboard, and the message toasts), `LoginForm`, `KpiSummary` (board-wide summary cards that double as status filters), `OrderToolbar` (search, status and planner-priority filters), `OrderForm`, `OrderTable`, `StatusToggleButton` (row actions), `StatusBadge`, `StatusFilter`, `PriorityScoreHelp`, `PaginationControls` and `ConfirmDialog` (the in-app confirmation for cancelling or deleting).
+- **Styling:** no UI library. Colours, type sizes, spacing and control sizes are CSS custom properties in `src/styles/tokens.css`; shared buttons, inputs and focus styles are in `src/styles/base.css`; each component adds only its own scoped CSS.
+- **Dates and times** are formatted by `utils/formatDate.js` with fixed month names, parsing `YYYY-MM-DD` by text rather than `Date`, so a due date can never shift by a day with the viewer's time zone.
 
-The UI works without a mouse and with a screen reader: labelled fields with errors beside them and focus moved to the first problem, alerts and status messages in live regions, `aria-sort` on sortable columns, priority levels written out as words (not colour alone), confirmation before cancelling or deleting, and colours that meet WCAG AA contrast. On phones the summary cards sit two per row and the table scrolls sideways inside its card.
+**Layouts.** From 1280 px the order list is a full table with a sticky header. From 1024 to 1279 px the Workstation column moves into the product cell so every column still fits. Below 1024 px each order becomes a card (the table keeps its ARIA table roles and a hidden header row for screen readers) with a "Sort by" control in place of the column headers. The summary cards go from five in a row to three and two, then two per row on phones.
+
+**Accessibility, as built and as checked.** Labelled fields with errors beside them and focus moved to the first problem; alerts and status messages in live regions; `aria-sort` on sortable columns; priority levels written out as words, not colour alone; a modal confirmation dialog (focus starts on the safe "Keep order" button, Esc cancels, focus returns to the button that opened it); visible keyboard focus. On 2026-12-04, at 320 to 1440 px, a script measured text contrast on the sign-in page, the dashboard, the new-order form with errors, the open status filter, a selected summary card, the dialog and both message types (about 1,650 element checks across 10 page states, none under the WCAG AA minimum of 4.5:1), and the layouts were checked for sideways overflow, including with every field at its maximum length. **Not done:** a screen-reader test (NVDA, VoiceOver) and an automated axe or Lighthouse audit.
 
 ### Project layout
 
@@ -207,11 +240,13 @@ The UI works without a mouse and with a screen reader: labelled fields with erro
     │   ├── App.vue, main.js
     │   ├── api/                         # httpClient, ordersApi, authApi
     │   ├── stores/                      # orders, auth
-    │   ├── components/                  # LoginForm, OrderForm, OrderTable, PriorityScoreHelp,
-    │   │                                # PaginationControls, StatusBadge, StatusFilter, StatusToggleButton
+    │   ├── components/                  # LoginForm, KpiSummary, OrderToolbar, OrderForm, OrderTable,
+    │   │                                # StatusToggleButton, StatusBadge, StatusFilter, PriorityScoreHelp,
+    │   │                                # PaginationControls, ConfirmDialog
     │   ├── constants/                   # orderStatuses, priorityTiers, priorityBands, orderFieldRules, pagination
-    │   └── utils/orderForm.js           # Form validation, payload building, server-error mapping
-    └── tests/                           # components, stores, API client, sign-in flow, form helpers
+    │   ├── styles/                      # tokens.css (design tokens), base.css (buttons, inputs, focus)
+    │   └── utils/                       # orderForm.js (validation, payloads, server-error mapping), formatDate.js
+    └── tests/                           # components, stores, API client, sign-in flow, form and date helpers
 ```
 
 ---
@@ -486,7 +521,7 @@ This does not replace testing the real deployment (step 4).
 
 ## Scalability considerations
 
-Built to stay fast with thousands of orders:
+**Implemented in this repository** (each item is in the code and covered by tests), built to stay fast with thousands of orders:
 
 1. **Pagination on the server.** `GET /api/orders` returns one page (25 rows by default, at most 100) plus totals, never the whole table.
 2. **KPIs computed on the server**, so the client never needs every row for the summary cards or status counts.
@@ -509,13 +544,13 @@ Before pagination, the unfiltered list at 10,000 orders was a **5,036 KB** respo
 
 ### Where this design stops scaling, and what comes next
 
-Response size no longer grows with the data, but server time does. The service reads every matching row and scores it in JavaScript, because the score depends on today's date and the formula lives in one place. That is fine into the tens of thousands of orders and reaches about half a second at 100,000. In order of value:
+Response size no longer grows with the data, but server time does. The service reads every matching row and scores it in JavaScript, because the score depends on today's date and the formula lives in one place. That is fine into the tens of thousands of orders and reaches about half a second at 100,000. **Everything below is a recommendation. None of it is implemented**, and the "Extending to microservices" section after it is likewise a design proposal, not code. In order of value:
 
 1. **Store the priority score in a column**, recomputed on every write and by a nightly job (urgency changes daily). Then sort and page in SQL (`ORDER BY … LIMIT`, or keyset pagination for deep pages) with a composite index on `(status, priority_score)`.
 2. **Compute KPIs with `GROUP BY` queries** instead of loading rows, and use an FTS5 (or PostgreSQL full-text) index for search.
 3. **Move to PostgreSQL** when more than one API instance or many concurrent writers are needed. SQLite allows one writer at a time; only the repositories change.
 4. **Caching.**
-   - The built frontend is already cached on Vercel's CDN (file names change with each build).
+   - The built frontend is static files with hashed names, so on a CDN host such as Vercel it caches well with no extra work (not yet confirmed on a live deployment).
    - On the API, the board KPIs suit a short-lived cache (a few seconds, cleared on every write). Use memory for one instance and Redis for several.
    - Order lists stay uncached: they are per-user, authenticated and change often.
 5. **Load balancing.** With a shared database, run several identical API instances behind a load balancer (Render scaling, or Nginx / a cloud load balancer) with health checks on `/api/health`. Two pieces of state must move out of process first: the login rate-limit counters (to a Redis store for `express-rate-limit`) and the bootstrap account step (run it once, as a release task).
@@ -546,15 +581,15 @@ Split only when teams or load need it; the layers above are the seams:
 
 ## Known limitations and trade-offs
 
-- **Not deployed yet.** Deployment is prepared and rehearsed locally but has not been run on Vercel/Render; see [Deployment](#deployment).
+- **Deployment was tested once, by hand.** The sign-in, create, start, reload, delete and sign-out flow passed on the live Vercel and Render apps on 2026-12-04 (see [Live deployment](#live-deployment)), but there is no automated test against the deployed apps, and only Chromium was used.
 - **Signing out doesn't revoke the token, and neither does changing the password.** Tokens are stateless, so a stolen token works until it expires (8 hours by default). Mitigations available today: a shorter `JWT_TTL_MINUTES`, or changing `JWT_SECRET` to end every session at once. A token version stored per user (checked on each request), or short-lived access tokens with refresh tokens, would close the gap.
 - **The token is readable by page scripts** (`sessionStorage`). The app renders no untrusted HTML (no `v-html`; Vue escapes all text), which is the main defence. An `httpOnly` cookie would hide it from scripts but needs CSRF protection and cross-site cookie settings between Vercel and Render; a Content-Security-Policy header on the frontend host would add defence in depth.
 - **Temporary data on Render's free plan** and **unverified proxy hop count** (see [Production notes](#production-notes)).
-- **Dependency advisories** (`npm audit`, 2026-12-03):
+- **Dependency advisories** (`npm audit`, re-run 2026-12-04 with the same results):
   - **`zod` 3.25** (backend, production): [GHSA-mrhx-c7xc-m3w5](https://github.com/advisories/GHSA-mrhx-c7xc-m3w5), rated high: a huge array sent to an array schema with no length limit makes Zod record one issue per bad element. The fix is only in Zod 4.6.6+, a major upgrade that changes the error-message API used throughout the schemas. Here the only array schema is the status filter, whose values are de-duplicated and cut to 7 before Zod runs, and Node rejects URLs over 16 KB. Upgrading to Zod 4 is the clean fix.
   - **Test tooling only** (`tinypool` critical; `@vitest/mocker`, `glob`, `minimatch` moderate) comes from Vitest 3 and its coverage and test-utils dependencies. None of it is in the running API or the built frontend; the fix is the Vitest 5 major upgrade.
   - The frontend's production dependencies have no advisories, and the auth packages (`jose`, `bcryptjs`, `express-rate-limit`) have none.
-- **Confirmations use the browser's `confirm()` dialog**: accessible, but it can't be styled.
+- **Accessibility is partly checked.** Contrast and layout were measured by script and keyboard behaviour was tried in a real browser (Chromium only). There has been no screen-reader test, no axe/Lighthouse audit, and no check in Safari or Firefox. In Safari, focus may not return to the button that opened the confirmation dialog, because Safari does not focus a button on click.
 - **No automated end-to-end browser tests.** The main flows are covered by component, store and app-level tests with a mocked network, and were checked by hand in a real browser (see [Deployment rehearsal](#deployment-rehearsal)).
 
 ---
@@ -568,10 +603,10 @@ cd frontend && npm test            # or: npm run test:coverage
 
 | Suite | Tests | Statements / branches |
 | --- | --- | --- |
-| Backend | 241 | 97.7% / 94.7% |
-| Frontend | 180 | 96.9% / 90.7% |
+| Backend | 241 (9 files) | 97.7% / 94.7% |
+| Frontend | 221 (16 files) | 97.5% / 92.1% |
 
-Figures are from 2026-12-03.
+Both suites were run on 2026-12-04 with `npm run test:coverage` (Node 24.14.0); every test passed. The frontend `vite build` also succeeds. Coverage is measured by the v8 provider over `src/`, excluding `main.js`.
 
 **Strategy:** test each rule where it lives, then test the seams.
 
@@ -590,9 +625,34 @@ Figures are from 2026-12-03.
 - **Frontend tests** (jsdom) cover:
   - the HTTP client: the token header, and which 401s end the session (a late 401 for an earlier token does not);
   - both Pinia stores: session restore, expiry timer, sign-out, and ignoring replies that arrive after their session has ended;
-  - each component: rendering, accessibility attributes and events;
+  - each component: rendering, accessibility attributes and events, including the confirmation dialog (confirm, keep, Esc, a double click acting once, focus return), the summary cards (a click sets the status filter, a second click clears it) and the toolbar;
+  - the date helpers (a `YYYY-MM-DD` date is never shifted by time zone);
   - app-level flow tests: signed-out view, sign-in, reload, sign-out, and an expired session returning to sign-in.
 - **Manual checks** in a real browser against a production-mode build, as described in [Deployment rehearsal](#deployment-rehearsal).
+
+## AI Usage Log
+
+**Tool:** Claude Code (Anthropic's command-line coding assistant) for every recorded task below. The session records show Claude Opus 5.5 doing the work, Claude Sonnet 5.5 for the documentation review in task 7, and Claude Haiku 5.5 only for a few small automatic helper calls. No other AI tool (ChatGPT, Copilot or similar) appears in the records on this machine.
+
+**Where the evidence is.** [`docs/ai-usage-log.md`](docs/ai-usage-log.md) holds the full log: each prompt word for word (typos included), what the AI did, what the author decided and what was verified. Prompts longer than a few lines are quoted in full there, not here, to keep this README readable. The prompts and replies below come from the saved session transcripts. The log keeps summaries of the AI's replies, not full transcripts, and nothing here has been reconstructed.
+
+**What is missing, and needs the author.** The first version of the app (backend, frontend, database, tests, commit `ec5c5ca`, 2026-12-03 12:33) was built before any recorded session. **Its prompts and the AI's replies were not kept on this machine, so none are shown and none are invented.** If that work was done with an AI tool, the author needs to supply the original prompts and replies (from the chat history of whichever tool was used). Task 1 describes that code only as it exists in the repository.
+
+| # | When (local time) | Task | Prompt (start of the author's own words) | How the output was used | What was verified |
+| --- | --- | --- | --- | --- | --- |
+| 1 | before 2026-12-03 12:33 | Initial build: layered Express and `node:sqlite` API, Vue and Pinia frontend, tests | _not recorded_ | Became baseline commit `ec5c5ca`; the author reviewed it | The test suites; later reviews in tasks 3 to 5 |
+| 2 | 2026-12-03 13:10 to 13:48 | Getting the app to run: a PowerShell script-policy error and a duplicate project folder | "why i cant run my backend and frontend server i already follow the readme.md file given" | Author kept `Production-Order-Dashboard-1` and ran the AI's `npm.cmd` / execution-policy fix | Both servers started, both `npm install`s complete |
+| 3 | 2026-12-03 14:06 to 15:24 | Full review against the brief, then fixes: search wildcards, natural order-number sort, duplicate detection, server-side pagination, form accessibility, bulk seeder | "Please conduct a thorough review of my existing Production Order Dashboard implementation…" (run through `/ecc:plan`), then "proceed with make no mistake 1. yes 2. build it on the server …" | Author answered five questions (e.g. server-side pagination, keep accepting past due dates) and left changes uncommitted for review; the AI's `zod` 4 upgrade was deferred | Each fix started from a failing test; both suites with coverage; `vite build`; endpoints exercised with curl on 5,000 orders; browser walkthrough. A separate reviewer agent found three issues, all reproduced and fixed |
+| 4 | 2026-12-03 from 19:26 | Brief compliance and the three optional features: optional SKU/workstation, `PATCH /api/orders/:id` for status, JWT sign-in, priority-score display, deployment files | The pasted assignment brief with "2. yes write with details 3. dont commit yet after done all the part make no mistake", then "implement this Please implement ALL THREE optional features…" | Author chose JWT login and "Prepare it, you deploy"; the AI did not deploy | 241 backend and 180 frontend tests passed at that point; local deployment rehearsal in a browser; reviewer found one medium and two low issues, fixed with tests first |
+| 5 | 2026-12-04 02:37 to 02:54 | Drafting the git commit message for the sign-in, pagination and deployment work, and the commit commands | "concise it too long just keep important one"; "how to git commit all command" (the opening request is not in the saved transcript text) | Author committed it as `30a75fc` | The AI ran both test suites to quote real test counts before writing the message |
+| 6 | 2026-12-04 12:36 to 16:13 | UI/UX redesign: analysis and plan first, then implementation (design tokens, summary cards, toolbar, confirmation dialog, responsive cards, sticky header), then browser checks and fixes | "Use the **UI/UX Pro Max skill** to thoroughly analyse my existing dashboard…" ("Do not modify any files during the analysis phase"); then "1. option a 2. add on the new features 3. ok make no mistake"; then "continue previous frontend design with details and make no mistake" | Author approved row-action option A, the extra features and test-wording changes; committed as `4e3c68d` | 221 frontend tests, `vite build`, overflow and contrast checks in a real browser at 320 to 1440 px; a reviewer agent found no regressions. Four layout and accessibility bugs found only in the browser were fixed (see [Accessibility](#frontend)) |
+| 7 | 2026-12-04 from about 16:30 | This documentation review (README accuracy, deployment status, this log) | "I want you to conduct a thorough review of my existing project and update the documentation…" | README corrected and extended; see the commit that adds this section | Every technical claim re-checked against the code; both suites re-run (241 and 221 passing); `npm audit` re-run; live API probed; deployed Vercel app tested end to end in a browser; see [Testing](#testing) and [Live deployment](#live-deployment) |
+
+### Notes on accuracy
+
+- **Where the AI was wrong, or was overruled.** It proposed upgrading `zod` to 4.x (deferred), a one-line action row on narrow screens (reverted: it hid Cancel and Delete at 1,024 px) and, in the redesign plan, a screen-reader check and an axe audit that were then not run (so they are listed under [Known limitations](#known-limitations-and-trade-offs) and not claimed). During the redesign review, its own browser checks found that the table was cut off at 1,024 px and that an error message covered the pagination buttons; both were fixed and re-measured.
+- **Rejected or deferred proposals.** Deploying from the AI session (needs accounts in the author's name), an `httpOnly` cookie for the token, and token revocation. Reasons are in `docs/ai-usage-log.md`.
+- **Prompts hold no secrets.** The sign-in values in this repository are local examples only.
 
 ## Troubleshooting
 
