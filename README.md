@@ -215,6 +215,7 @@ Any thrown error → middleware/errorHandler.js → { "error": { "code", "messag
 ```text
 ├── README.md
 ├── render.yaml                          # Render Blueprint for the API
+├── .github/workflows/ci.yml             # CI: both test suites and the frontend build, on every push and PR
 ├── docs/ai-usage-log.md                 # How AI assistance was used, with the prompts
 ├── backend/
 │   ├── .env.example
@@ -608,6 +609,8 @@ cd frontend && npm test            # or: npm run test:coverage
 
 Both suites were run on 2026-12-04 with `npm run test:coverage` (Node 24.14.0); every test passed. The frontend `vite build` also succeeds. Coverage is measured by the v8 provider over `src/`, excluding `main.js`.
 
+**Continuous integration:** [`.github/workflows/ci.yml`](.github/workflows/ci.yml) runs the same checks on GitHub Actions for every push to `main` and every pull request: `npm ci` and `npm test` for the backend, and `npm ci`, `npm test` and `npm run build` for the frontend, on Ubuntu with Node 24.14.0 (the version production runs). It needs no secrets.
+
 **Strategy:** test each rule where it lives, then test the seams.
 
 - **Unit tests** cover the pure parts:
@@ -647,6 +650,7 @@ Both suites were run on 2026-12-04 with `npm run test:coverage` (Node 24.14.0); 
 | 5 | 2026-12-04 02:37 to 02:54 | Drafting the git commit message for the sign-in, pagination and deployment work, and the commit commands | "concise it too long just keep important one"; "how to git commit all command" (the opening request is not in the saved transcript text) | Author committed it as `30a75fc` | The AI ran both test suites to quote real test counts before writing the message |
 | 6 | 2026-12-04 12:36 to 16:13 | UI/UX redesign: analysis and plan first, then implementation (design tokens, summary cards, toolbar, confirmation dialog, responsive cards, sticky header), then browser checks and fixes | "Use the **UI/UX Pro Max skill** to thoroughly analyse my existing dashboard…" ("Do not modify any files during the analysis phase"); then "1. option a 2. add on the new features 3. ok make no mistake"; then "continue previous frontend design with details and make no mistake" | Author approved row-action option A, the extra features and test-wording changes; committed as `4e3c68d` | 221 frontend tests, `vite build`, overflow and contrast checks in a real browser at 320 to 1440 px; a reviewer agent found no regressions. Four layout and accessibility bugs found only in the browser were fixed (see [Accessibility](#frontend)) |
 | 7 | 2026-12-04 from about 16:30 | This documentation review (README accuracy, deployment status, this log) | "I want you to conduct a thorough review of my existing project and update the documentation…" | README corrected and extended; see the commit that adds this section | Every technical claim re-checked against the code; both suites re-run (241 and 221 passing); `npm audit` re-run; live API probed; deployed Vercel app tested end to end in a browser; see [Testing](#testing) and [Live deployment](#live-deployment) |
+| 8 | 2026-12-04 from about 20:35 | Resuming after a code review: checking that sorting covers every page, not just the one shown (it does, so no change), then adding CI | "run back previous session that havent finish yet"; then "yes and make no mistake" | Author approved the plan (check sorting first, then CI with no new dependencies); the AI committed nothing | The workflow's commands on a fresh clone (241 and 221 passing, build succeeds), again with `TZ=UTC`; import file-name case checked for Linux; workflow file parsed. Its first run on GitHub happens when the author pushes |
 
 ### Notes on accuracy
 

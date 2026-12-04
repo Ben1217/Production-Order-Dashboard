@@ -1,115 +1,397 @@
 # AI Usage Log
 
-This document records how AI assistance (Claude Code, an AI coding assistant) was used to design, build, review and verify the **Production Order Dashboard**. It covers what was asked, what the AI did, what the author decided, and how the results were checked.
+This document records how AI assistance (Claude Code) was used to design, build, review and verify the **Production Order Dashboard**, and what the author decided, reviewed and verified along the way. It is written for a technical reviewer: each significant task states the objective, what the AI contributed, what the author decided, why the final approach was chosen, what changed in the code and how it was checked.
 
-**About the prompts in this log**
+**Contents:** [1 Overview](#1-project-overview) · [2 Tools and models](#2-ai-tools-and-models-used) · [3 Workflow](#3-development-workflow-and-ai-assistance) · [4 Architecture decisions](#4-architecture-and-technical-decisions) · [5 Implementation by task](#5-ai-assisted-implementation) · [6 Decisions and review](#6-developer-decisions-and-code-review) · [7 Verification evidence](#7-testing-and-verification-evidence) · [8 Reviews and bug fixes](#8-independent-review-and-bug-fixes) · [9 Deployment and CI](#9-deployment-and-cicd) · [10 Limitations](#10-limitations-and-outstanding-improvements) · [11 Prompts and outputs](#11-original-ai-prompts-and-relevant-outputs)
 
-- Prompts are quoted **word for word** from the session transcripts, typos included. Long pasted material is shown in collapsible blocks.
-- **The initial build has no recorded prompts.** The baseline (commit `ec5c5ca`, 2026-12-03 12:33) was written before any of the sessions below, and its prompts were not kept. Entries 1–5 describe that work from the code; no prompts have been reconstructed or invented for it.
-- One session about Claude Code's own settings, unrelated to this project, is left out.
-- Times are local (UTC+8). Entries 6–8 are on 2026-12-03; entries 9–11 are on 2026-12-04.
-- **Models, from the session records:** Claude Opus 5.5 did the work in entries 6–10, and Claude Sonnet 5.5 did entry 11 (the author switched models with `/model` during that session). Claude Haiku 5.5 appears only for a few small automatic helper calls. No other AI tool appears in the records on this machine.
+**Conventions used throughout**
+
+- Times are local (UTC+8). Dates are 2026-12-03 and 2026-12-04.
+- Tasks are numbered **W1–W12**. W1–W11 keep the numbers of the earlier version of this log (its old "12", a method note, is now folded into sections 3, 6 and 7). **W10a** and **W12** are new in this revision.
+- Evidence is labelled **Local** (run on the author's machine or a clean local clone), **Live** (observed against the deployed Vercel and Render services) or **Not done**.
+- Prompts are quoted **word for word**, typos included, and were not edited. Long ones are collapsed in section 11.
+- This log holds the author's prompts, summaries of what the AI did, and the evidence. It does not hold full AI transcripts. The raw session records are on the author's machine (`~/.claude/projects/…`), not in this repository.
+- Nothing here is reconstructed. Where a record does not exist, the entry says so.
 
 ---
 
-## Session summary
+## 1. Project Overview
 
-- **Project**: `production-order-dashboard`
-- **Architecture**: Layered Express + `node:sqlite` backend, Vue 3 + Pinia + Vite frontend
-- **Key Focus**: Clean separation of domain logic (`statusTransitions.js`, `priorityScore.js`), parameterized SQL persistence, strict Zod input validation, and test coverage across unit, API integration, and UI component layers.
+**What it is.** A full-stack dashboard for production (manufacturing) orders: create, list, search, filter, sort, paginate and update the status of orders, with a rule-based priority score and JWT sign-in. It was built as a take-home assignment for SuDu AI. The assignment brief is not stored in the repository; its text was pasted into the W7 prompt.
 
-| Time | Prompt (short form) | Entry |
+**Stack (checked against `package.json` on 2026-12-04).**
+
+| Layer | Technology |
+| --- | --- |
+| Backend | Node.js 24.14.0, Express 4, built-in `node:sqlite`, Zod 3 (validation), `bcryptjs` (password hashing), `jose` (JWT), `express-rate-limit`, `cors` |
+| Frontend | Vue 3.5 (Composition API), Pinia 3, Vite 6 |
+| Tests | Vitest 3 (both packages), Supertest (HTTP integration, in-memory SQLite), jsdom (components) |
+| Hosting | Render (API, `render.yaml`), Vercel (frontend) |
+| CI | GitHub Actions, `.github/workflows/ci.yml` (not yet run on GitHub, see section 9) |
+
+**Architecture in one paragraph.** The backend is layered: routes → controllers → services → repositories, with pure domain modules (`statusTransitions.js`, `priorityScore.js`, `pagination.js`) that know nothing about HTTP or SQL. `createApp()` builds the Express app separately from `server.js`, so tests can run it against `:memory:` SQLite. The frontend keeps server state in Pinia stores behind one HTTP client; components are presentational.
+
+**Repository history and where AI fits**
+
+| Commit | Date | Subject | Related tasks |
+| --- | --- | --- | --- |
+| `ec5c5ca` | 12-03 12:33 | chore: add production order dashboard baseline | W1–W5 (prompts not recorded) |
+| `a109287` | 12-03 12:33 | feat: make the order status filter multi-select | Same minute as the baseline; before any recorded session |
+| `30a75fc` | 12-04 02:55 | feat!: add JWT sign-in, pagination and Render deployment | W6, W7, W8 |
+| `4e3c68d` | 12-04 16:24 | feat: redesign dashboard UI with KPI summary, toolbar and confirm dialog | W9 |
+| `80d7f2c` | 12-04 16:30 | chore: ignore Playwright MCP output folder | W9 (the only commit run by the AI, at the author's request) |
+| `4d72ffe` | 12-04 18:10 | docs: record live deployment test and sync README with current state | W10 |
+| not committed | | `.github/workflows/ci.yml`, README edits, and this log | W11, W12 |
+
+The author made the commits `30a75fc`, `4e3c68d` and `4d72ffe`: no AI commit command for them appears in the session records. All AI work in W6 and W7 was left uncommitted until the author had reviewed it.
+
+---
+
+## 2. AI Tools and Models Used
+
+**Tool.** Claude Code (Anthropic's command-line coding assistant, used from VS Code). No other AI tool (ChatGPT, Copilot or similar) appears in the session records on this machine. The records cannot show what the author may have used elsewhere.
+
+**Models, from the session records.** Each assistant record names its model, and the author's `/model` commands are recorded with their timestamps.
+
+| Task | Time (local) | Model | Session records (first 8 characters) |
+| --- | --- | --- | --- |
+| W1–W5 | before 12-03 12:33 | Not recorded | none |
+| W6 | 12-03 from 14:06 | Claude Opus 5.5 | `b3ca8231`, `c6869e44` |
+| W7 | 12-03 19:26 onward | Claude Opus 5.5 | `c6869e44` |
+| W8 | 12-04 02:37–02:54 | Claude Opus 5.5 | `c43f4572` |
+| W9 | 12-04 12:17–16:50 | Claude Opus 5.5 | `557b3843`, `16957640` |
+| W10 | 12-04 16:50–17:41 | **Claude Sonnet 5.5** | `16957640` (172 assistant records) |
+| W10a | 12-04 18:33–20:28 | Claude Opus 5.5 | `16957640` |
+| W11 | 12-04 20:36–21:51 | **Claude Opus 5.5** | `14c094b4` (every assistant record Opus 5.5) |
+| W12 | 12-04 22:09 | Claude Sonnet 5.5 | `c063d1ef` |
+
+**Correction made in this revision.** The earlier version of this log said Opus 5.5 did entries 6–10 and 12 and Sonnet 5.5 did entry 11. The records show otherwise:
+
+- **W11 ran on Opus 5.5.** Its first recorded step is a `/model` command that set Opus 5.5 (20:36), before the first prompt, and no Sonnet record exists in that session. The earlier "Sonnet 5.5 did entry 11" was an error. W11's own text ("The author first chose Claude Opus 5.5") was correct.
+- **W10 ran on Sonnet 5.5.** The author switched to Sonnet 5.5 at 16:50:16, ten seconds before the documentation prompt, and back to Opus 5.5 at 18:33. This agrees with the README's AI Usage Log, which already names Sonnet 5.5 for the documentation review.
+
+**Claude Haiku 5.5** appears in short automatic helper calls that write session summaries, and in a side conversation where the author selected it with `/model haiku`. No project change in this log is attributed to Haiku.
+
+**Not logged.** (1) A session about Claude Code's own settings, unrelated to this project. (2) Short side conversations on 12-04 about how to make a git commit, a commit message, `backend/.env` and `ci.yml` (Sonnet 5.5, then Haiku 5.5). No commit in the history is attributable to them.
+
+---
+
+## 3. Development Workflow and AI Assistance
+
+The sessions follow the same loop. The author sets the requirement and the constraints; the AI audits and proposes; the author decides; the AI implements; the work is verified, reviewed and only then committed by the author.
+
+1. **Author specifies the goal and the rules.** Prompts repeat the same constraints: do not assume code works, do not rewrite working code, add no needless dependencies, do not claim "done" without verification, and "make no mistake". Examples are quoted in section 6.
+2. **AI audits before changing anything.** In W6 it traced the code and reproduced suspected bugs with throwaway scripts outside the repository. In W9 the author asked for analysis and a plan with no code changes first, and the AI ran the app in a browser and measured the layout before proposing anything.
+3. **AI asks, author answers.** At each branch the AI stopped with a short list of options. The author's answers are recorded word for word (W6, W7, W9).
+4. **Tests first.** Each confirmed defect got a failing regression test before the fix (W6, W7).
+5. **Independent review.** A separate reviewer sub-agent (itself an AI, not a human) read the diff after W6, W7 and W9. Each finding was reproduced before acting on it.
+6. **Verify in the real thing.** Test suites with coverage, a production build, curl against a large database, and browser walkthroughs; for deployment, the live app (section 7).
+7. **Author owns the repository.** W6 and W7 were left uncommitted for review, as instructed. The author ran the feature commits and did the deployment on Render and Vercel. The AI looked at the Render account read-only through a connector in W10 and did not deploy.
+
+**What the author supplied that the AI could not:** the assignment brief, every scope decision in section 6, hosting accounts, the production sign-in details (never copied into the repository), and commit authority.
+
+---
+
+## 4. Architecture and Technical Decisions
+
+| Area | Decision | Reasoning | Origin | Evidence |
+| --- | --- | --- | --- | --- |
+| Persistence | `node:sqlite` with raw, parameterised SQL (`?`), no ORM | Keeps SQL visible and reviewable; no database server to install; `:memory:` databases make API tests isolated and deterministic | AI proposal; author chose the SQL dialect and no ORM | `backend/src/db/schema.sql`, `repositories/orders.repository.js`, `config/database.js` |
+| Layering | routes → controllers → services → repositories; pure domain modules | Domain rules testable without HTTP or SQL; `nowFn` injected into the service so tests need no global `Date` mocking | AI design; author review | `backend/src/` |
+| Status rules | Five states with explicit transitions; terminal states (`completed`, `cancelled`) lock the spec | A finished order cannot reappear as waiting; audit accuracy | AI design; author review | `domain/statusTransitions.js` |
+| Priority score | Deterministic rule-based score: tier weight, UTC calendar-day urgency, `log` of quantity, execution-state modifier; terminal orders score 0. Explained in the UI as not a trained model | Transparent and testable; `Date.UTC` day normalisation avoids timezone off-by-one errors; computed on every read so it follows edits and the calendar | AI design; author review; author's W7 instruction to document it as rule-based | `domain/priorityScore.js`, README "Priority score" |
+| Validation | Zod schemas, strict bodies (unknown fields rejected), one error detail per problem | Fail fast at the boundary with predictable `400` bodies | AI | `validation/order.schemas.js`, `validation/auth.schemas.js` |
+| Error contract | `400 VALIDATION_ERROR`, `409 INVALID_STATUS_TRANSITION`, `401 AUTH_REQUIRED / TOKEN_EXPIRED / INVALID_TOKEN`, `413 PAYLOAD_TOO_LARGE` | Distinct machine-readable codes the UI can map onto fields and messages | AI; the `413` came from a review finding | `middleware/errorHandler.js` |
+| Listing at scale | Server-side pagination (`page`, `pageSize` ≤ 100), search and multi-status filter in SQL; the priority score is computed per request and the list is sorted in memory before the page is cut | The score depends on today's date, so it cannot sit in an index. This costs more as the table grows; measured at 10k, 50k and 100k orders (README "Scalability") | Author chose server-side pagination (D1); AI built and measured it | `domain/pagination.js`, `services/orders.service.js` |
+| Uniqueness | Order numbers stored uppercase; duplicates detected by SQLite error **code** | Uses the `UNIQUE` index instead of a `LOWER()` full scan; no dependence on error message text | AI (from audit finding) | `repositories/orders.repository.js` |
+| Authentication | `bcryptjs` hash; HS256 JWT via `jose` with algorithm pinned and issuer, audience, expiry and required claims checked; per-IP rate limit on sign-in; secrets validated at startup, `change-me` values refused in production | Standard, auditable controls with minimal dependencies | AI; author asked for JWT (D7) | `services/auth.service.js`, `middleware/requireAuth.js`, `config/env.js` |
+| Token storage | `sessionStorage`, with expiry timer and sign-out on a 401 for the current token | An `httpOnly` cookie would need CSRF protection and cross-site cookie settings between two hosts; the app renders no untrusted HTML. Trade-off documented | Deferred (D11) | README, `frontend/src/stores/auth.js` |
+| Frontend state | Pinia stores, one HTTP client that adds the token and ends the session on 401; per-row `updatingIds` so one status change does not lock the table | Clear single owner for server state; narrow loading states | AI; author review | `frontend/src/stores/orders.js`, `frontend/src/api/httpClient.js` |
+| UI system | Shared design tokens in `frontend/src/styles/`; KPI cards that filter by status; toolbar; accessible confirm dialog instead of `confirm()`; card layout for narrow screens | Consistency and clarity for non-technical stakeholders; contrast and touch targets measured | AI proposal; author chose Option A and the extras (D13, D14) | `KpiSummary.vue`, `OrderToolbar.vue`, `ConfirmDialog.vue` |
+
+**Deferred or rejected.** Upgrading Zod to 4.x for advisory GHSA-mrhx-c7xc-m3w5 (a major upgrade touching every schema): the exposed array schema is de-duplicated and capped instead, and the advisory is documented. Token revocation (denylist or refresh tokens): documented as a limitation. See D5, D11 and D12.
+
+---
+
+## 5. AI-Assisted Implementation
+
+Each task follows the same fields. "Decisions" point to the register in section 6.
+
+### Initial build (W1–W5): prompts not recorded
+
+The baseline was committed as `ec5c5ca` at 2026-12-03 12:33, before any recorded session. No prompts, replies or model names were kept for it, and none have been invented. W1–W5 describe the work from the code and from the earlier version of this log; the "decisions" below are the author's statements as recorded there and cannot be checked against a session record.
+
+| Task | Objective | AI contribution | Developer decisions (as recorded) | Implementation and verification |
+| --- | --- | --- | --- | --- |
+| **W1** Repository and database | A clean full-stack layout that runs locally with little setup | Proposed `node:sqlite` (`DatabaseSync`) with `schema.sql` instead of an external database | Chose the explicit SQLite dialect and `?` placeholders over an ORM; added `createDatabase(':memory:')` for isolated tests | `backend/src/db/schema.sql`, `config/database.js`, `repositories/orders.repository.js`. Availability of `node:sqlite` checked on Node v24.14.0 |
+| **W2** Domain modelling | Keep shop-floor rules and scheduling maths apart from HTTP and SQL | Designed the five-state lifecycle, the transition rules and `calculatePriorityDetails(order, referenceDate)` | Required UTC calendar-day normalisation (`Date.UTC`); terminal orders score 0; `nowFn` injection for deterministic tests | `domain/statusTransitions.js`, `domain/priorityScore.js`, `services/orders.service.js` |
+| **W3** Validation and API | Consistent errors and strict status codes | Zod schemas, error classes, `createApp()` factory | Mapped invalid transitions to `409`, schema failures to `400`; blocked edits to terminal orders | `validation/order.schemas.js`, `middleware/errorHandler.js`, `app.js` |
+| **W4** Frontend | Reactive dashboard with clean component boundaries | `ordersApi.js`, Pinia store, `OrderForm`, `OrderTable`, `StatusBadge`, `StatusToggleButton` | Safe handling of `204 No Content` on delete; per-row `updatingIds` | `frontend/src/api`, `stores`, `components` |
+| **W5** Tests | Cover domain rules, endpoints and UI behaviour | Backend unit, service and Supertest integration tests; frontend component, store and API-client tests | None recorded | Suites grew with every later task; current figures are in section 7 |
+
+### W6. Full review against the requirements (12-03, from 14:06) · Opus 5.5
+
+- **Objective.** Check the implementation against the requirements, find what was missing or wrong, and fix it with tests, without rewriting working code.
+- **AI contribution.** Audited every tracked file and reproduced suspected bugs with throwaway scripts outside the repository. Confirmed three defects, built server-side pagination, reworked the frontend form and list, wrote a bulk seeder, measured the list endpoint at scale, and answered the audit with a phased plan and five questions (section 11).
+- **Developer decisions.** D1–D5: build pagination on the server; keep accepting past due dates; editing order details stays API-only while the UI must be user-friendly; leave everything uncommitted for review; defer the Zod 4 upgrade.
+- **Technical reasoning.**
+  - Search treated `%` and `_` as SQL wildcards, so searching `%` matched every order. Wildcards are now escaped.
+  - Order numbers sorted as text (`PO-2026-1000` before `PO-2026-999`). A natural-order collator fixes it.
+  - Duplicates were detected by matching SQLite's message text. Detection now uses the error code, and storing order numbers uppercase lets the lookup use the `UNIQUE` index rather than a `LOWER()` scan.
+  - Bodies reject unknown fields. The status filter is de-duplicated and capped before validation, which cut a 1,000-value request's error body from 147 KB to 1.3 KB.
+- **Implementation.** `repositories/orders.repository.js`, `domain/pagination.js`, `validation/order.schemas.js`, `services/orders.service.js`, `db/seed.js` (`--bulk=N`); on the frontend: per-field form errors with focus management, server errors mapped onto fields, pagination controls, debounced search, separate load and action errors, success messages in a live region, confirmation before cancel and delete, `aria-sort`, colour-contrast fixes. A change that kept row actions on one line was reverted: at 1,024 px it hid Cancel and Delete behind a horizontal scroll.
+- **Verification.** Each fix had a regression test written first and seen to fail. Both suites with coverage, `vite build`, every endpoint and error case with curl against a 5,000-order database, and a Playwright-driven walkthrough (create, validation, duplicate number, search, multi-status filter, sort, paging, status change, confirmations, keyboard use of the filter) with no console errors. Reviewer findings are in section 8.
+- **Evidence.** Committed in `30a75fc`. Scalability measurements are in the README's Scalability section.
+
+### W7. Brief compliance and the three optional features (12-03, 19:26 onward) · Opus 5.5
+
+- **Objective.** Compare the pasted brief with the code and implement JWT authentication, the priority score display and deployment preparation, without breaking existing behaviour.
+- **AI contribution.** Found gaps by comparing the brief line by line: the create form had three fields but the API also required SKU and workstation; the status update was only on `/:id/status` instead of `PATCH /api/orders/:id`; the table header said "Order #" rather than "Order ID"; JWT and deployment were not done. Then implemented the changes below.
+- **Developer decisions.** D7–D12: add JWT login; "prepare it, you deploy"; the three-field create form must work, so SKU and workstation became optional; no commits until all parts are done.
+- **Technical reasoning.** See sections 4 and 8. Tokens carry only the user id; verification pins HS256 and checks issuer, audience, expiry and required claims, and that the user still exists; unknown usernames are compared against a stand-in hash prepared at startup so response time does not reveal which usernames exist. `config/env.js` is the single place where settings are read and validated, and it refuses the example `change-me` values in production.
+- **Implementation.**
+  - *API:* `POST /api/auth/login`; `requireAuth` on every `/api/orders` route with `AUTH_REQUIRED`, `TOKEN_EXPIRED`, `INVALID_TOKEN` and RFC 6750 `WWW-Authenticate` headers; per-IP sign-in rate limit; account created from environment variables at startup; `PATCH /api/orders/:id` accepts `{ "status": … }` with status and field changes checked together before one update.
+  - *Frontend:* sign-in page; session store with expiry timer and restore on reload; one HTTP client that adds the token and ends the session on a 401; board reset on session change; priority level (Critical / High / Medium / Low) shown beside the number, with a "How is the priority score calculated?" panel that states plainly that it is not a trained model.
+  - *Deployment preparation:* `render.yaml`, `frontend/.env.example` (`VITE_API_BASE_URL`), production CORS and proxy settings, step-by-step README instructions.
+  - *Usability:* sign-in flow, focus and layout checked at 375 px and 1,366 px; fixed SKU tag wrapping, KPI cards on phones and over-tall phone rows.
+- **Verification.** At the end of W7: backend **241 tests**, frontend **180 tests**, `vite build` clean. Deployment rehearsed locally in a real browser with a production-mode API and a separately served build: wrong password rejected and right one accepted; orders load cross-origin with the token; a three-field order is created and starting it raises its score by 5; session survives reload; a tampered token returns to sign-in with a reason; sign-out clears the session. From the command line, no token or a forged token gets `401`, and a preflight from another origin gets no CORS approval. `npm audit`: the only production advisory is the documented Zod one.
+- **Evidence.** Committed in `30a75fc`. At the end of W7 the README said plainly that the app was **not deployed**; no URL was listed until W10 verified one.
+
+### W8. Commit message and git commands (12-04, 02:37–02:54) · Opus 5.5
+
+- **Objective.** Commit the W6 and W7 changes with an accurate message.
+- **AI contribution.** Read the whole change set (34 modified and about 35 new files), ran both suites so the message could state real counts (backend 241, frontend 180), drafted a conventional-commit message, shortened it from 196 lines to 38 when asked, and listed `git add -A` and `git commit -F <file>`.
+- **Developer decisions.** The author ran the commit, recorded as `30a75fc`, whose subject matches the draft.
+- **Verification and evidence.** Counts were from fresh runs. The session's opening request is not in the saved transcript text, so it is not shown.
+
+### W9. UI/UX redesign (12-04, 12:36–16:30) · Opus 5.5
+
+- **Objective.** A consistent, understandable interface for non-technical stakeholders with all existing behaviour preserved. The author asked for analysis and a plan first, with no code changes.
+- **AI contribution.** Measured the running app at 1,440, 820 and 390 px (13 font sizes, 34 of 41 buttons under 32 px tall, a 1,189 px table in a 325 px space on a phone), delivered the eight-section plan, then implemented the redesign after the author's answers (D13–D15). Added design tokens and base styles (`src/styles/`), `KpiSummary` (cards that filter by status), `OrderToolbar`, `ConfirmDialog` replacing the browser's `confirm()`, a "last updated" time, a sticky table header, a date formatter and a card layout for narrow screens. Store calls, API calls, validation and business rules were left unchanged.
+- **Developer decisions.** D13–D17: Option A (every row action visible); add the summary cards, last-updated time and sticky header; wording changes allowed; the author committed the frontend (`4e3c68d`) and asked the AI to add `.playwright-mcp/` to `.gitignore` and commit it (`80d7f2c`).
+- **Technical reasoning.** Contrast, touch-target size and overflow were treated as measurable, so each was measured before and after rather than judged by eye.
+- **Verification.** 221 frontend tests (up from 180) and `vite build`. Browser checks from 320 to 1,440 px with no sideways overflow, including every field at its maximum length; a script measured text contrast on 10 page states (about 1,650 element checks) with nothing under 4.5:1. Success and error messages were triggered by faking the server's reply in the browser, so no stored order was changed. Defects found this way are in section 8.
+- **Evidence.** `4e3c68d`, `80d7f2c`.
+
+### W10. Documentation review and README update (12-04, 16:50–17:41) · Sonnet 5.5
+
+- **Objective.** Make the README accurate and complete against the requirement list, add an AI Usage Log section, and verify the live deployment, without touching application code.
+- **AI contribution.** Compared the README with the code: routes, environment variables and defaults, schema and indexes, scoring tables (all five worked examples recomputed), error codes, validation limits, scripts, dependencies, `render.yaml` and the frontend file list. The backend sections were accurate. Corrected what was stale: the README predated the redesign (components, `confirm()`, phone layout, 180 tests, bundle size), had no AI Usage Log, and still said "not deployed". Added a system diagram, labelled implemented versus recommended scalability work, and added entries to this log for sessions it had not recorded (the redesign and this review).
+- **Developer decisions.** The author pasted the Vercel production URL and the production sign-in details. The password is deliberately not recorded in the repository or here.
+- **Technical reasoning.** A read-only look at the author's Render account found a running `production-order-api` service. Public probes confirmed health, auth and CORS behaviour, so the README records only what was observed. No Vercel project could be confirmed through the connector, so the frontend URL came from the author.
+- **Implementation.** `README.md` and `docs/ai-usage-log.md` only.
+- **Verification.**
+  - *Local:* both suites with coverage re-run (backend 241, frontend 221); `npm audit` re-run (same advisories); a script checked that every README anchor and relative link resolves.
+  - *Live:* on the Vercel deployment, a wrong password was rejected and the right one signed in and loaded 9 orders from the Render API; an order was created from the three brief fields, started (score 43, matching the formula), kept through a reload, then deleted; the session was signed out. A first delete attempt failed because the script looked for the wrong dialog role (`alertdialog`); the AI confirmed the test order still existed, finished the clean-up and checked the board was back to 9 orders.
+- **Evidence.** `4d72ffe`; the README's "Live deployment" section.
+
+### W10a. Hiring-reviewer code review (12-04, 18:33–20:28) · Opus 5.5 · added in this revision
+
+This session was not in the earlier log. It is recorded here from the session record so the history is complete, and because W11 starts from its outcome.
+
+- **Objective.** A review of the repository against seven hiring criteria (code quality, functionality, scalability, testing, documentation, leadership and ownership, bonus features), with file and line references and fixes ranked by impact. The prompt is in section 11.
+- **AI contribution.** Produced the review. Its findings are **not summarised in this log** because they were not re-read for this revision. W11 records the gaps it left open: no CI, no linting, no committed browser tests, sorting and summary computed in memory, no audit trail.
+- **Developer decisions.** At 20:26 the author replied to a numbered list of five proposals with: "1.add the cold start "waking up the server" message / 2.yes add on / 3. yes / 4. yess add on / 5. yes". The questions those numbers answer are not in the saved text. See section 10: no such notice exists in the code.
+- **Verification and evidence.** None recorded for this session.
+
+### W11. Resuming the session: sorting check and CI (12-04, 20:36–21:51) · Opus 5.5
+
+- **Objective.** Finish what W10a left open, starting with whether in-memory sorting was a correctness bug.
+- **AI contribution.** Loaded the saved summary of the previous session and proposed: check sorting first, then add CI (no new dependency), leaving linting and an audit trail optional. The author approved with "yes and make no mistake".
+- **Developer decisions.** D19, D20.
+- **Technical reasoning.** **Sorting is not a bug.** `listOrders` (`backend/src/services/orders.service.js`) scores and sorts every matching order before it cuts out the requested page, and the frontend shows rows in API order. The existing test "returns consecutive, non-overlapping pages that cover every order once" proves the order holds across pages. In-memory sorting is a scaling trade-off (section 4) already described in the README. The CI action versions and inputs were read from each action's `action.yml`.
+- **Implementation.** Added `.github/workflows/ci.yml`: on every push to `main` and every pull request it runs `npm ci` and `npm test` for the backend, and `npm ci`, `npm test` and `npm run build` for the frontend, on Ubuntu with Node 24.14.0 (production's version), `permissions: contents: read`, no secrets, `persist-credentials: false`. Updated the README (Project layout, Testing, AI Usage Log table).
+- **Verification (Local).** On a fresh clone of `4d72ffe` with no `.env` and no `node_modules`: backend 241 passed, frontend 221 passed, `vite build` succeeded; both suites again with `TZ=UTC` (the runner's zone) with the same results. A script checked that all 127 relative imports match their files' letter case, because Linux is case-sensitive and Windows is not; a deliberately miscased import was caught, which shows the check works. The workflow file was parsed and its structure checked. **Not verified:** `actionlint` (download not permitted), the suites on Linux (Docker was not running), and any run on GitHub.
+- **Evidence.** The workflow file is uncommitted at the time of this revision. The AI committed and pushed nothing.
+
+### W12. Restructuring this log (12-04, 22:09) · Sonnet 5.5 · this revision
+
+- **Objective.** Turn the earlier chronological log into a navigable engineering document that shows ownership and evidence without hiding AI involvement. The prompt is in section 11.
+- **AI contribution.** Reorganised the document into the 11 required sections; checked its claims against the code, `package.json`, configs, git history and the session records; and corrected the errors listed below.
+- **Developer decisions.** Instructed that prompts stay unedited, nothing be invented, application code stay untouched, and the model-attribution inconsistency be resolved from records.
+- **Verification.** Both suites and the frontend build re-run (section 7); file paths cited here checked to exist; models and `/model` switches read from the session records; every verbatim prompt block checked for byte-for-byte survival by a script.
+- **Corrections to the earlier version:**
+  - The model for entry 11 (see section 2) and the line that Opus 5.5 did entry 10.
+  - The session-summary table cited entry numbers that did not match the entries (for example "14:06 → 7" for entry 6), and two cross-references were off by one ("pasted later (entry 8)" meant entry 7).
+  - "Entries 6–8 are on 12-03" was wrong for entry 8 (12-04, 02:37), and "9–12" counted a method note as an entry.
+  - W10's start time was given as "about 16:30"; the record shows the prompt at 16:50 (16:30 was a context continuation).
+  - W10a was missing.
+
+---
+
+## 6. Developer Decisions and Code Review
+
+**Standing instructions the author gave the AI** (quoted from the prompts in section 11):
+
+- "Do not assume that existing functionality works just because the code is present. Trace the actual implementation and verify it."
+- "Do not unnecessarily rewrite working code or introduce unnecessary dependencies."
+- "Do not claim that something is completed unless it has been implemented and verified."
+- "Do not claim deployment is successful unless the live application has been tested and verified."
+- "Do not add features merely to make the project look impressive. Prioritise correctness, reliability, maintainability, and actual assignment compliance."
+- "dont commit yet after done all the part"; "leave everything uncommitted for you to review".
+
+**Decision register.** "Explicit" means the answer is in the prompts in section 11.
+
+| ID | Task | Decision | Outcome | Basis |
+| --- | --- | --- | --- | --- |
+| D1 | W6 | Paginate on the server or only document the limit | Build it on the server | Explicit |
+| D2 | W6 | Past due dates | Keep accepting them | Explicit |
+| D3 | W6 | Edit-order form | API-only; the UI must be user-friendly | Explicit |
+| D4 | W6 | Commit per phase or not | Leave everything uncommitted for review | Explicit |
+| D5 | W6 | Upgrade Zod to 4.x for GHSA-mrhx-c7xc-m3w5 | Deferred; the one exposed array schema is de-duplicated and capped; advisory documented | Recorded as deferred; no separate author answer in the records |
+| D6 | W6 | Keep row actions on one line on narrow screens | Tried, measured at 1,024 px, reverted | AI, from measurement |
+| D7 | W7 | Add JWT authentication | Yes ("Add JWT login") | Explicit |
+| D8 | W7 | Deployment | AI prepares, author deploys ("Prepare it, you deploy") | Explicit |
+| D9 | W7 | Brief's create form has three fields; API required SKU and workstation | Make them optional | Explicit; the author's reply was the instruction block and the AI took the option it had recommended |
+| D10 | W7 | When to commit | After all parts are done | Explicit |
+| D11 | W7 | `httpOnly` cookie instead of `sessionStorage` | Deferred; trade-off documented | Recorded as deferred |
+| D12 | W7 | Token revocation | Documented as a limitation | Recorded as deferred |
+| D13 | W9 | Row actions: restyle with all visible (A) or hide some behind "More" (B) | Option A | Explicit |
+| D14 | W9 | Add summary cards, last-updated time, sticky header | Yes ("add on the new features") | Explicit |
+| D15 | W9 | Wording changes (tests updated to match) | Allowed ("ok") | Explicit |
+| D16 | W9 | Focus return in Safari after closing the dialog | Left as it was (matches the old `confirm()`) | AI recommendation, not tested in Safari |
+| D17 | W9 | Commits | Author committed the frontend; AI committed `.gitignore` at the author's request | Explicit |
+| D18 | W10 | Production password | Not copied into the repository or this log | AI, following the instruction on credentials |
+| D19 | W11 | Change sorting? | No; it is not a bug | AI finding; author approved the plan |
+| D20 | W11 | CI, linting, audit trail | Add CI only; linting and audit trail left optional | Author approved the plan |
+
+**Review gates.** (1) Nothing committed until the author reviewed it (W6–W7). (2) Reviewer sub-agent after W6, W7 and W9 (section 8). (3) Every documentation claim checked against running code or configuration, not written from memory (W7, W10, W12). (4) The author ran the commits `30a75fc`, `4e3c68d`, `4d72ffe`.
+
+---
+
+## 7. Testing and Verification Evidence
+
+**Re-run for this revision (Local, 2026-12-04, Windows, Node v24.14.0, `TZ=UTC`):**
+
+| Check | Command | Result |
 | --- | --- | --- |
-| before 12:33 | Initial build — prompts not recorded | 1–5 |
-| 13:10–13:48 | "why i cant run my backend and frontend server…", PowerShell error, duplicate folders, rename | 6 |
-| 14:06 | `/ecc:plan` "Please conduct a thorough review of my existing Production Order Dashboard…" | 7 |
-| 14:23 | "proceed with make no mistake 1. yes 2. build it on the server …" | 7 |
-| 15:24 | "can u continue previous issues that u still solving" | 7 |
-| 19:26 | Pasted the assignment brief; "2. yes write with details 3. dont commit yet …" | 8 |
-| 20:57 | Answers: JWT login, "Prepare it, you deploy", and the instruction block for all three optional features | 8 |
-| 12-04 02:45 | "concise it too long just keep important one"; "how to git commit all command" | 9 |
-| 12-04 12:36 | `/plugin ui-ux-pro-max` "Use the UI/UX Pro Max skill to thoroughly analyse my existing dashboard…" | 10 |
-| 12-04 15:12 | "1. option a 2. add on the new features 3. ok make no mistake" | 10 |
-| 12-04 15:52 | "continue previous frontend design with details and make no mistake"; "i already git commit the frontend and still remain changes havent commit yet"; "add it to gitignore and commit" | 10 |
-| 12-04 about 16:30 | Pasted: "I want you to conduct a thorough review of my existing project and update the documentation…" | 11 |
+| Backend tests and coverage | `cd backend && npm run test:coverage` | 9 files, **241 passed**. Statements 97.71%, branches 94.69%, functions 94.64%, lines 97.71% |
+| Frontend tests and coverage | `cd frontend && npm run test:coverage` | 16 files, **221 passed**. Statements 97.54%, branches 92.09%, functions 86.59%, lines 97.54% |
+| Frontend production build | `cd frontend && npm run build` | Succeeds: 54 modules; JS 135.89 kB (48.81 kB gzip), CSS 30.39 kB (5.75 kB gzip) |
+
+Coverage uses V8 and excludes `backend/src/server.js` (process entry point, exercised manually) and `frontend/src/main.js`. **No coverage threshold is configured**: the numbers are reported, not enforced.
+
+**Recorded earlier (not re-run in this revision):**
+
+| Evidence | Task | Environment | Result |
+| --- | --- | --- | --- |
+| Regression tests written first for each defect | W6, W7 | Local | Failed for the right reason, then passed |
+| Every endpoint and error case, curl against a 5,000-order database | W6 | Local | As specified |
+| List-endpoint timing at 10k, 50k and 100k orders | W6 | Local | In the README's Scalability section |
+| Browser walkthrough of create, validation, filters, sort, paging, confirmations | W6 | Local | No console errors |
+| Rehearsed deployment (production-mode API plus separately served build) | W7 | Local | Sign-in, cross-origin load, create, start (+5), reload, tampered token, sign-out all as expected |
+| Unauthenticated and forged-token requests; foreign-origin preflight | W7 | Local | `401`; no CORS approval |
+| Layout 320–1,440 px; text contrast on 10 states, about 1,650 checks | W9 | Local | No overflow; nothing under 4.5:1 |
+| Clean-clone run of both suites and the build, repeated with `TZ=UTC` | W11 | Local | 241 / 221 passed; build succeeded |
+| 127 relative imports compared with file names (letter case) | W11 | Local | All match |
+| `npm audit` | W7, W10 | Local | Only production advisory is the documented Zod one |
+| `GET /api/health` returns `200`; `GET /api/orders` without a token returns `401 AUTH_REQUIRED`; foreign-origin preflight gets no CORS approval | W10 | **Live** (Render) | As expected, 2026-12-04 |
+| End-to-end in a browser on the Vercel deployment: bad and good sign-in, 9 orders loaded, order created, started (score 43), reload, deleted, sign-out | W10 | **Live** (Vercel + Render) | As expected, 2026-12-04; the live test did not cover other browsers or sustained use |
+
+**Not done** (also in section 10): screen-reader testing; an axe or Lighthouse audit; any browser other than Chromium; `actionlint`; running the suites on Linux; a run of the CI workflow on GitHub; linting (no linter is configured); coverage thresholds; committed end-to-end browser tests (browser checks were manual or scripted outside the repository); any human code review.
 
 ---
 
-## Part A — Initial build (prompts not recorded)
+## 8. Independent Review and Bug Fixes
 
-### 1. Repository Architecture & Database Selection
-- **Goal**: Establish a clean full-stack folder layout that runs locally with minimal environment friction.
-- **AI Contribution**: Proposed using Node.js 24's built-in `node:sqlite` (`DatabaseSync`) backed by `src/db/schema.sql`, eliminating external PostgreSQL setup while preserving raw SQL queries, constraints, and indexes.
-- **Human/Engineering Review**:
-  - Verified `node:sqlite` availability in Node `v24.14.0`.
-  - Chose explicit SQLite dialect in `schema.sql` and parameterized `?` placeholders in `orders.repository.js` instead of an ORM to keep SQL transparent.
-  - Added `createDatabase(':memory:')` support so API integration tests run isolated and deterministic.
+"Independent review" here means a separate reviewer sub-agent reading the diff. It is an AI, so it supplements the author's review and does not replace it. Its findings were reproduced before they were acted on.
 
-### 2. Domain Modeling (`statusTransitions.js` & `priorityScore.js`)
-- **Goal**: Isolate shop-floor state transitions and priority scheduling calculations from HTTP and database concerns.
-- **AI Contribution**:
-  - Designed the 5-state manufacturing lifecycle (`pending`, `in_progress`, `on_hold`, `completed`, `cancelled`) with explicit transition rules and primary toggle progression for `StatusToggleButton.vue`.
-  - Designed a deterministic `calculatePriorityDetails(order, referenceDate)` function combining tier weight, UTC calendar-day due urgency, batch quantity logarithm, and execution state modifier.
-- **Human/Engineering Review**:
-  - Enforced UTC calendar-day normalization (`Date.UTC`) to avoid timezone-dependent off-by-one day bugs in `days_until_due` and `is_overdue`.
-  - Assigned terminal orders (`completed`, `cancelled`) a priority score of `0` so finished work never outranks active shop-floor demand.
-  - Added dependency injection for `nowFn` in `orders.service.js` to keep unit tests deterministic without mocking global `Date`.
+| # | Task | Finding | How found | Resolution |
+| --- | --- | --- | --- | --- |
+| 1 | W6 | Search treated `%` and `_` as wildcards | AI audit, reproduced | Wildcards escaped; test first |
+| 2 | W6 | Order numbers sorted as text | AI audit | Natural-order collator; test first |
+| 3 | W6 | Duplicate order number detected from error message text | AI audit | Detect by error code; store uppercase; test first |
+| 4 | W6 | Request body over 1 MB returned `500` | Reviewer | Now `413 PAYLOAD_TOO_LARGE`; test first |
+| 5 | W6 | `quantity: true` stored as 1 | Reviewer | Only JSON numbers and digit strings accepted; test first |
+| 6 | W6 | Ids such as `1e3` or `0x10` read as 1000 and 16 | Reviewer | Ids, `page` and `pageSize` accept plain digits only; test first |
+| 7 | W7 | (Medium) An order action in flight at sign-out could finish in the next session, show its message and reload the list | Reviewer | Replies from an ended session are ignored; test first |
+| 8 | W7 | (Low) A late 401 from an old token could sign out a user who had just signed in again | Reviewer | Only a 401 for the token currently in use ends the session; test first |
+| 9 | W7 | (Low) The stand-in hash for unknown usernames was created lazily, so the first such attempt was slower than a wrong password | Reviewer | Prepared when the service starts; test first |
+| 10 | W7 | Tokens survive sign-out and password changes until they expire; proxy hop count behind Render unverified | Reviewer | **Documented, not changed** |
+| 11 | W7 | Passwords over bcrypt's 72-byte limit are truncated | Reviewer | **Accepted:** the stored password is capped at 72 bytes, so there is no practical effect |
+| 12 | W9 | At 1,024 px the table was 1,049 px wide in a 959 px card, cutting off Actions | Browser measurement | Text wraps, notes limited to one line, smaller padding at that width |
+| 13 | W9 | Pagination buttons pushed the page sideways under about 340 px | Browser measurement | Buttons wrap |
+| 14 | W9 | A persistent error message covered the "Next" and "Last page" buttons, including for keyboard focus | Reviewer note, confirmed in the app | Page leaves room while an error shows; has a test |
+| 15 | W9 | Idle "↕" sort arrow contrast 4.34:1 against 4.5:1 required | Contrast script | Uses the header text colour |
+| 16 | W9 | "1 day overdue" hint split over two lines on wide screens | Browser measurement | Stays on one line |
+| 17 | W9 | Five other reviewer notes (for example no fade on the confirm dialog while the list reloads) | Reviewer | Tested against the running app; not problems, or left alone |
+| 18 | W11 | Is in-memory sorting a correctness bug? | AI check | No: the order is correct across pages (existing test); a scaling trade-off only |
 
-### 3. Validation, Error Normalization & API Layer
-- **Goal**: Guarantee consistent error responses and strict HTTP status codes.
-- **AI Contribution**: Implemented Zod validation schemas (`order.schemas.js`), custom domain/HTTP error classes (`errorHandler.js`), and a `createApp()` factory (`app.js`) decoupled from `server.js`.
-- **Human/Engineering Review**:
-  - Mapped invalid status transitions to `409 Conflict` (`INVALID_STATUS_TRANSITION`) and schema failures to `400 Bad Request` (`VALIDATION_ERROR`).
-  - Blocked spec edits (`PATCH /api/orders/:id`) on terminal orders (`completed` / `cancelled`) to preserve historical audit accuracy.
-
-### 4. Frontend Store & Component Implementation
-- **Goal**: Build a reactive dashboard using Vue 3 Composition API, Pinia, and clean component boundaries.
-- **AI Contribution**: Created `ordersApi.js`, Pinia `orders.js` store, and modular components (`OrderForm.vue`, `OrderTable.vue`, `StatusBadge.vue`, `StatusToggleButton.vue`).
-- **Human/Engineering Review**:
-  - Ensured `ordersApi.js` safely handles `204 No Content` responses on `DELETE`.
-  - Tracked per-row `updatingIds` in the Pinia store so concurrent status toggles disable only the affected row rather than locking the entire table.
-
-### 5. Verification & Test Suite
-- **Goal**: Verify correctness across domain rules, HTTP endpoints, and UI interactions.
-- **Checks**: backend unit, service and HTTP integration tests (Supertest on in-memory SQLite); frontend component, store and API-client tests (jsdom); a production `vite build`. The suites have grown with every entry below; the figures at the end of the first round are in entry 8, and the latest are in entries 10 and 11.
+The W9 review found no functional regressions and nothing critical or high (six low-severity notes in total). The W6 and W7 reviews found nothing critical or high. **Process note (W10):** the first live delete attempt failed because the script looked for the wrong dialog role; the AI confirmed the test order still existed before finishing the clean-up. **Tooling note (W9):** `npm run dev` for the backend once restarted mid-request, which appeared as an HTTP 500 on sign-in; `npm start` was stable, so it was a local tooling issue, not a code defect.
 
 ---
 
-## Part B — Sessions with recorded prompts
+## 9. Deployment and CI/CD
 
-### 6. Getting the app running locally (13:10–13:48)
+**Topology.** Vercel serves the static Vue build and calls the Render-hosted API over HTTPS (`VITE_API_BASE_URL`, including `/api`). The API reads its settings from environment variables. `render.yaml` sets Node 24.14.0, `NODE_ENV=production` and `TRUST_PROXY=1`, and Render generates `JWT_SECRET`. `CORS_ORIGIN` is set to the Vercel origin. The README lists the live URLs and the full steps.
 
-**Prompts**
+**Persistence.** The Render free plan has no persistent disk, so the SQLite file is lost on redeploy, restart or idle spin-down, and the service restarts with the 9 sample orders. This is documented in the README. A paid instance with a disk, or PostgreSQL, is the proposed fix and is **not** implemented.
 
-> why i cant run my backend and frontend server i already follow the readme.md file given
+**Who did what.** The AI prepared the configuration (W7). The author created the hosting projects and deployed. The AI's access to Render in W10 was read-only.
 
-(sent with the README's setup lines selected in the editor), then the error it produced:
+| Check | Environment | Result |
+| --- | --- | --- |
+| Deployed setup rehearsed with a production-mode API and a separately served build | Local (W7) | Passed |
+| Health, unauthenticated `401`, no CORS approval for a foreign origin | **Live** (W10) | Passed |
+| Full browser flow on the Vercel production URL | **Live** (W10) | Passed |
+| CI workflow commands on a clean clone | Local (W11) | Passed |
+| CI workflow on GitHub Actions | Not done | **No run recorded**; the file is uncommitted and `actionlint` was not run |
 
-```text
-PS C:\Users\US\SuduAi-local\Production-Order-Dashboard-1> cd backend
-PS C:\Users\US\SuduAi-local\Production-Order-Dashboard-1\backend> npm run dev
-npm : File C:\Program Files\nodejs\npm.ps1 cannot be loaded because running scripts is disabled on this system. For more information, see
-about_Execution_Policies at https:/go.microsoft.com/fwlink/?LinkID=135170.
-```
+**CI as written.** `.github/workflows/ci.yml` runs on push to `main` and on pull requests. Two jobs on `ubuntu-latest` with Node 24.14.0 and an npm cache: backend (`npm ci`, `npm test`) and frontend (`npm ci`, `npm test`, `npm run build`). There is no lint step, no coverage gate and no deployment step in the workflow.
 
-> inside C:\Users\US\SuduAi-local\Production-Order-Dashboard have 2 file like duplicate so which file should i remain and delete it
+---
 
-> help me to rename to production-order-dashboard and check it the fontend and backend already done install
+## 10. Limitations and Outstanding Improvements
 
-In a second session, the same PowerShell error with "how should i start the server because i had faces the issues is", then "continue".
+**Completed work with known limits (documented)**
 
-**What the AI did**
+- The score is a transparent rule set, not a trained model. Sorting happens in memory because the score depends on the date; it is measured up to 100k orders and will need redesign well beyond that.
+- Tokens are not revocable before they expire; they are stored in `sessionStorage`.
+- The Render free plan loses data on restart and takes up to about a minute to start after idle.
+- Accessibility work covered contrast, focus, labels, `aria-sort` and live regions, checked by scripts and a browser. No screen-reader test, no axe or Lighthouse audit, no browser other than Chromium.
+- All reviews of the AI's work were by the author and by AI reviewer sub-agents. No human peer review is recorded.
 
-- Found that the README's `cd production-order-dashboard/backend` had led into an **older copy** of the project (Windows ignores letter case in folder names), so `npm install`, `.env` and seeding had all happened there. Set up the open copy and started both servers.
-- Explained the PowerShell execution-policy error and gave two fixes: run `npm.cmd` instead of `npm`, or allow scripts once for the user account (`Set-ExecutionPolicy -Scope CurrentUser -ExecutionPolicy RemoteSigned`).
-- Compared the two folders file by file (same commit, no uncommitted changes, identical sources) and recommended keeping `Production-Order-Dashboard-1`.
-- Tried the rename; Windows refused because the folder was open in the editor. Nothing was changed or lost. Confirmed both installs were complete.
+**Not implemented (proposals only)**
 
-**Author's decision:** keep working in `Production-Order-Dashboard-1`.
+- Linting. No linter or lint script exists.
+- A coverage threshold or a CI coverage gate.
+- Committed end-to-end browser tests.
+- An audit trail of status changes.
+- Upgrading Zod to 4.x; `httpOnly` cookie with CSRF protection; token revocation or refresh tokens.
+- A persistent database on Render, caching, and a database-side score for very large tables.
+- The cold-start "waking up the server" notice: approved at 20:26 (W10a) but **not present in the code** (only a README note describes cold starts).
 
-### 7. Full review against the requirements (14:06–15:24)
+**Open items for the author to confirm**
 
-**Prompt** (run through the `/ecc:plan` planning command):
+1. **File name.** The request referred to `AI_USAGE.md`. The existing file, linked from the README, is `docs/ai-usage-log.md`; it was updated in place and no second file was created.
+2. **W1–W5.** The prompts, the replies and the model for the initial build are not available. If an AI tool was used and a record exists, supply it. If no record exists, this section stays as it is.
+3. **W10a.** Whether its findings should be summarised here, and the questions behind the five numbered answers at 20:26.
+4. **Cold-start notice.** Implement it, or record that it was dropped.
+5. **W11 and CI.** The workflow and this log are uncommitted; the first real run happens on GitHub after the author commits and pushes.
+6. **Side sessions.** Confirm that the git-commit side conversations (Sonnet 5.5 and Haiku 5.5) changed no project file, as the commit history suggests.
+7. **Who ran `4d72ffe`.** The records show no AI commit command for it; confirm it was the author.
+
+---
+
+## 11. Original AI Prompts and Relevant Outputs
+
+Prompts are verbatim. "AI output" is a summary of what the AI returned, not a transcript; what was then implemented is in section 5. The initial build (W1–W5) has no recorded prompts, and the AI's questions are paraphrased as the earlier log gave them.
+
+| Time | Prompt | Task |
+| --- | --- | --- |
+| 12-03 14:06 | `/ecc:plan` "Please conduct a thorough review of my existing Production Order Dashboard…" | W6 |
+| 12-03 14:23 | "proceed with make no mistake 1. yes 2. build it on the server …" | W6 |
+| 12-03 19:26 | Pasted the assignment brief; "2. yes write with details 3. dont commit yet …" | W7 |
+| 12-03 20:57 | JWT, "Prepare it, you deploy", and the instruction block for all three optional features | W7 |
+| 12-04 02:45 | "concise it too long just keep important one"; "how to git commit all command" | W8 |
+| 12-04 12:36 | `/plugin ui-ux-pro-max` "Use the UI/UX Pro Max skill to thoroughly analyse my existing dashboard…" | W9 |
+| 12-04 15:12 | "1. option a 2. add on the new features 3. ok make no mistake" | W9 |
+| 12-04 16:50 | Pasted: "I want you to conduct a thorough review of my existing project and update the documentation…" | W10 |
+| 12-04 18:33 | Pasted: "Act as a Principal Full-Stack Engineer and Hiring Reviewer…" | W10a |
+| 12-04 20:36 | "run back previous session that havent finish yet"; "yes and make no mistake" | W11 |
+| 12-04 22:09 | Pasted: "I want you to professionally review and improve my existing `AI_USAGE.md`…" | W12 |
+
+### W6 prompts (12-03)
 
 <details>
 <summary>"Please conduct a thorough review of my existing Production Order Dashboard implementation…" (full text)</summary>
@@ -164,9 +446,9 @@ My goal is to ensure the final submission fully satisfies the assignment require
 
 </details>
 
-The AI answered with an audit and a phased plan, and asked five questions before changing any code: (1) paste the assignment brief; (2) build pagination on the server, or only document the limit; (3) add an edit-order form only if the brief requires one; (4) keep accepting past due dates; (5) commit per phase, or leave everything uncommitted.
+**AI output (summary).** An audit and a phased plan, then five questions before any code changed: (1) paste the assignment brief; (2) build pagination on the server, or only document the limit; (3) add an edit-order form only if the brief requires one; (4) keep accepting past due dates; (5) commit per phase, or leave everything uncommitted.
 
-**Reply:**
+**Author's reply:**
 
 ```text
 proceed with make no mistake
@@ -177,39 +459,13 @@ proceed with make no mistake
 5. leave everything uncommitted for you to review
 ```
 
-The brief itself was pasted later (entry 8). The work then continued in a new session with:
+The brief itself was pasted later (W7). The work continued in a new session with:
 
 > can u continue previous issues that u still solving
 
-**What the AI did**
+### W7 prompts (12-03)
 
-- Audited every tracked file and probed suspected bugs with throwaway scripts outside the repo before changing anything.
-- Confirmed and fixed three defects, each with a regression test written first:
-  - Search treated `%` and `_` as SQL wildcards, so searching `%` matched every order. Wildcards are now escaped.
-  - Order numbers sorted as plain text, putting `PO-2026-1000` before `PO-2026-999`. A natural-order collator fixes it.
-  - Duplicate order numbers were detected by matching SQLite's error message text. Detection now uses the error code, and order numbers are stored uppercase so the lookup uses the `UNIQUE` index instead of a `LOWER()` full scan.
-- Added server-side pagination (`page`, `pageSize` ≤ 100), strict request bodies that reject unknown fields, one error detail per problem, and a bulk seeder (`--bulk=N`) for load testing.
-- Reworked the frontend: per-field form errors with focus management, server errors mapped onto fields, pagination controls, debounced search, separate load and action errors, success messages in a live region, confirmation before cancel and delete, `aria-sort`, and colour-contrast fixes.
-- Measured the list endpoint at 10k, 50k and 100k orders (figures in the README's Scalability section).
-
-**Author's decisions:** pagination on the server; past due dates stay allowed; editing order details stays API-only; the UI must be user-friendly; nothing is committed until the author has reviewed it.
-
-**Proposals rejected or reverted**
-
-- **Upgrading `zod` to 4.x** for advisory GHSA-mrhx-c7xc-m3w5 was deferred: it is a major upgrade touching every schema. The one exposed array schema (the status filter) is de-duplicated and capped before validation instead, which cut a 1,000-value request's error body from 147 KB to 1.3 KB. The advisory is documented in the README.
-- **Keeping a row's action buttons on one line** on narrow screens was tried and reverted: at 1,024 px it hid Cancel and Delete behind a horizontal scroll.
-
-**Independent review:** a separate reviewer agent checked the full diff and found nothing critical or high. Its three findings were reproduced, then fixed with tests written first:
-
-- A request body over 1 MB returned `500`; it now returns `413 PAYLOAD_TOO_LARGE`.
-- `quantity: true` was stored as 1; only JSON numbers and digit strings are accepted now.
-- Order ids like `1e3` or `0x10` were read as 1000 and 16; ids, `page` and `pageSize` accept plain digits only.
-
-**Verification:** both test suites with coverage; `vite build`; every endpoint and error case exercised with curl against a 5,000-order database; and a Playwright-driven browser walkthrough (create, validation, duplicate number, search, multi-status filter, sort, paging, status change, cancel and delete confirmations, keyboard use of the status filter) with no console errors.
-
-### 8. Brief compliance and the three optional features (19:26 onwards)
-
-**Prompt:**
+**Prompt 1.** The log kept this abbreviated form of the paste:
 
 ```text
 1. <the full assignment brief, pasted: Task Description; 1. Frontend (Vue.js); 2. Backend (Node.js);
@@ -222,14 +478,7 @@ make no mistake
 
 "2. yes write with details" answered the AI's question about this log: write it in detail, with the real prompts.
 
-The AI compared the brief with the code, line by line. It found:
-
-- The brief's create form has three fields, but the API also required SKU and workstation, so a POST with only the brief's fields got `400`.
-- The brief's status update is `PATCH /api/orders/:id`; status changes only worked on `/:id/status`.
-- The table header said "Order #" rather than "Order ID".
-- JWT authentication and deployment were not done. The priority score already existed.
-
-It asked three questions. The answers, verbatim:
+**AI output (summary).** A line-by-line comparison of the brief with the code (gaps listed in W7), then three questions. The author's answers, verbatim:
 
 - *"Should I add JWT authentication?"* → **Add JWT login (Recommended)**
 - *"Deploying makes the app public and needs accounts in your name. How should I handle it?"* → **Prepare it, you deploy (Recommended)**
@@ -306,81 +555,15 @@ Before finishing, provide a final implementation report showing what was complet
 
 </details>
 
-**What the AI did**
+### W8 prompts (12-04)
 
-- **Brief compliance:**
-  - SKU and workstation are optional in the API and the form; orders without a workstation show "Unassigned".
-  - `PATCH /api/orders/:id` accepts `{ "status": … }`, and status and field changes are checked together before one update.
-  - The table header reads "Order ID".
-- **JWT authentication:**
-  - `POST /api/auth/login` checks the password against a bcrypt hash and returns an HS256 token. Verification pins the algorithm and checks issuer, audience, expiry, the required claims, and that the user still exists.
-  - Every `/api/orders` route is behind `requireAuth`, with distinct `AUTH_REQUIRED`, `TOKEN_EXPIRED` and `INVALID_TOKEN` errors and RFC 6750 `WWW-Authenticate` headers.
-  - Failed sign-ins are rate-limited per IP.
-  - All settings are read and validated in `config/env.js`, which refuses the example `change-me` values in production. The sign-in account is created from environment variables at startup.
-  - Frontend: a sign-in page, a session store with an expiry timer and restore on reload, one HTTP client that adds the token and ends the session on 401, and the order board reset whenever the session changes.
-- **Priority score:**
-  - The existing rule-based score now shows its level (Critical / High / Medium / Low) as a word beside the number, plus the order's tier.
-  - A "How is the priority score calculated?" panel lists every rule, and says plainly that it is not a trained model.
-  - The score is computed on every read, so it follows edits and the calendar automatically.
-- **Deployment preparation:**
-  - `render.yaml` (Render Blueprint for the API) and `frontend/.env.example` for `VITE_API_BASE_URL`.
-  - Production CORS and proxy settings, plus step-by-step deployment instructions.
-  - No hosting accounts were available, so the deployed setup was rehearsed locally with a production-mode API and a separately served build. The README says plainly that the app is **not deployed yet** and lists no URLs.
-- **Usability:** checked the sign-in flow, keyboard focus and the layout at 375 px and 1,366 px in a real browser; fixed SKU tags wrapping, KPI cards on phones and over-tall rows on phones, while keeping the desktop table free of sideways scrolling.
-- **Documentation:** rewrote the README to cover the topics the brief and the instruction block ask for, including the paragraph for non-technical readers. Its factual claims were checked against the code, for example contrast ratios computed, bundle size measured, and the worked score examples matched to the live API.
-
-**Author's decisions:** add JWT login; the AI prepares the deployment and the author deploys; keep the brief's three-field create form working; no commits until everything is done.
-
-**Proposals rejected or deferred**
-
-- **Deploying from the AI session:** not done, because it needs accounts in the author's name and makes the app public.
-- **`httpOnly` cookie instead of `sessionStorage` for the token:** deferred. It would need CSRF protection and cross-site cookie settings between two hosts. The trade-off is documented; the app renders no untrusted HTML.
-- **Token revocation (denylist or refresh tokens):** documented as a limitation rather than built.
-
-**Independent review:** a separate reviewer agent checked the authentication, priority, status-update and deployment changes. It found nothing critical or high, and confirmed that every number in the priority explainer matches the backend. Three findings were reproduced with failing tests first, then fixed:
-
-- **(Medium)** An order action still in flight at sign-out could finish later, show its message in the next session and reload the list. Actions now ignore replies that arrive after their session has ended.
-- **(Low)** A late 401 from a request made with an old token could sign out a user who had just signed in again. Only a 401 for the token currently in use now ends the session.
-- **(Low)** The stand-in hash used to reject unknown usernames was created lazily, so the first such attempt took longer than a wrong password. It is now prepared when the service starts.
-
-Two more were documented rather than changed:
-
-- Tokens survive sign-out and password changes until they expire.
-- The proxy hop count behind Render is unverified.
-
-A third was accepted as is: sign-in passwords longer than bcrypt's 72-byte limit are truncated, which has no practical effect because the stored password is capped at 72 bytes.
-
-**Verification (at the end of this round; later figures are in entries 10 and 11)**
-
-- Backend: **241 tests passing**, 97.7% statement / 94.7% branch coverage.
-- Frontend: **180 tests passing**, 96.9% statement / 90.7% branch coverage; `vite build` succeeds with no Vue warnings.
-- Rehearsed deployment in a real browser:
-  - a wrong password is rejected and the right one signs in;
-  - orders load cross-origin with the token;
-  - a three-field order is created and starting it raises its score by 5;
-  - the session survives a reload;
-  - a tampered token returns the user to sign-in with the reason, and sign-out clears the session.
-- From the command line: no token or a forged token gets `401`, and a preflight from another origin gets no CORS approval.
-- `npm audit`: the only production advisory is the documented `zod` one; the authentication packages have none.
-
-### 9. Commit message and git commands (2026-12-04, 02:37–02:54)
-
-**Prompts:** the session's opening request is not in the saved transcript text (it was probably a command), so it is not shown. The two follow-ups, word for word:
+The session's opening request is not in the saved transcript text (it was probably a command), so it is not shown. The two follow-ups:
 
 > concise it too long just keep important one
 
 > how to git commit all command
 
-**What the AI did**
-
-- Read the whole uncommitted change set (34 modified and about 35 new files) and ran both test suites so the message could state real counts: backend 241 tests, frontend 180, all passing.
-- Drafted a conventional-commit message, then cut it from 196 lines to 38 on request. It also gave the `git add -A` and `git commit -F <file>` commands.
-
-**Author's decision:** the work was committed as `30a75fc` (`feat!: add JWT sign-in, pagination and Render deployment`), whose subject line matches the drafted message. The author, not the AI, ran the commit.
-
-### 10. UI/UX redesign (2026-12-04, 12:36–16:29)
-
-**Prompt 1: analysis only.** Sent through `/plugin ui-ux-pro-max` after installing that plugin:
+### W9 prompts (12-04)
 
 <details>
 <summary>"Use the UI/UX Pro Max skill to thoroughly analyse my existing dashboard…" (full text)</summary>
@@ -470,12 +653,9 @@ At this stage, I only want the detailed analysis and implementation plan. Do not
 
 </details>
 
-**What the AI did (analysis, no files changed)**
+**AI output (summary).** The eight-section assessment the prompt asked for (no files changed), then three questions: (1) row actions: restyle with every action visible (Option A) or hide some behind a "More" menu (Option B); (2) add summary cards that filter, a "last updated" time and an always-visible table header, or make visual changes only; (3) whether wording changes, which mean updating matching test checks, were acceptable.
 
-- Read all the components, both stores and the API client; ran the app locally and measured it in a browser at 1440, 820 and 390 px. Findings included 13 different font sizes, 34 of 41 buttons under 32 px tall, and a table 1,189 px wide inside a 325 px space on a phone.
-- Delivered the eight-section assessment and plan the prompt asked for, then asked three questions: (1) row actions: restyle them with every action visible (Option A), or hide some behind a "More" menu (Option B); (2) whether to add summary cards that filter, a "last updated" time and an always-visible table header, or make visual changes only; (3) whether wording changes, which mean updating matching test checks, were acceptable.
-
-**Reply (the author's answers, word for word):**
+**Author's reply:**
 
 ```text
 1. option a
@@ -484,38 +664,9 @@ At this stage, I only want the detailed analysis and implementation plan. Do not
 make no mistake
 ```
 
-**What the AI did (implementation)**
+Continuation prompts (a new session after the first ran out of context): "continue previous frontend design with details and make no mistake". After the author committed the frontend as `4e3c68d`: "i already git commit the frontend and still remain changes havent commit yet", then "add it to gitignore and commit".
 
-- Added shared design tokens and base styles (`src/styles/`), a `KpiSummary` component whose cards filter by status, an `OrderToolbar`, a `ConfirmDialog` that replaces the browser's `confirm()`, a "last updated" time, a sticky table header, a date formatter, and a card layout for the order list on narrower screens. Existing store calls, API calls, validation and business rules were left as they were.
-- Updated tests where wording changed and added tests for the new components. Frontend tests went from 180 to 221 by the end of the entry.
-
-**Continuation prompts** (a new session after the first ran out of context): "continue previous frontend design with details and make no mistake". Then, after the author committed the frontend as `4e3c68d`: "i already git commit the frontend and still remain changes havent commit yet", and "add it to gitignore and commit". The AI added `.playwright-mcp/` (its browser-test screenshots and logs) to `.gitignore`, which was committed as `80d7f2c`.
-
-**Checks that found real problems.** Starting the app in a real browser and measuring it, as opposed to relying on the 220 passing tests, exposed four bugs and a fifth cosmetic one. Each was fixed and measured again:
-
-- At 1,024 px the table was 1,049 px wide in a 959 px card, which cut off the Actions column. Cause: long unbroken text and order notes held the Product column open. Fix: text wraps, notes are limited to one line, and cell padding is smaller at that width.
-- On phones under about 340 px wide, the pagination buttons pushed the page sideways. They now wrap.
-- A persistent error message covered the "Next" and "Last page" buttons when scrolled to the bottom, including for keyboard focus. The page now leaves room while an error shows. This one has a test.
-- The idle "↕" sort arrow measured 4.34:1 contrast against 4.5:1 required; it now uses the header text colour.
-- The "1 day overdue" hint split across two lines on wide screens; it now stays on one line.
-
-**Independent review:** a reviewer agent compared the whole redesign with the previous commit. It found no functional regressions and nothing critical or high (six low-severity notes). The AI tested each note against the running app. One was a real problem (the error message overlap, above); the others were not problems or were left alone: for example, the confirm dialog does not fade while the list reloads, and its screen-reader announcement is unchanged.
-
-**Verification**
-
-- 221 frontend tests passing; `vite build` succeeds.
-- Browser checks at 320 to 1440 px: no sideways overflow, including with every field at its maximum length; a script measured text contrast on 10 page states (about 1,650 element checks) with no result under 4.5:1.
-- Success and error messages were triggered by faking the server's reply in the browser, so no stored orders were changed.
-
-**Not done:** a screen-reader test, an axe or Lighthouse audit, and any check outside Chromium. The plan had proposed the first two; they were not run and are listed as limitations in the README.
-
-**Proposals rejected or left:** a "More" menu for row actions (author chose Option A). Focus return in Safari after closing the dialog was left as it was (it matches the old `confirm()` behaviour).
-
-**Environment note:** `npm run dev` (watch mode) for the backend once restarted mid-request, which appeared as an HTTP 500 on sign-in in the UI. It was a local tooling issue, not a code defect, and `npm start` was stable.
-
-### 11. Documentation review and README update (2026-12-04, about 16:30 onwards)
-
-**Prompt** (pasted by the author; full text):
+### W10 prompt (12-04)
 
 <details>
 <summary>"I want you to conduct a thorough review of my existing project and update the documentation…" (full text)</summary>
@@ -628,31 +779,50 @@ Prioritise accuracy and completeness over simply making the documentation look f
 
 </details>
 
-**What the AI did**
+**AI output (summary).** A findings summary, the corrected README and this log, and the live checks in W10. After that the author pasted the Vercel production URL and the production sign-in details. The password is not reproduced here or anywhere in the repository.
 
-- Compared the README with the code: routes, environment variables and defaults, schema and indexes, scoring tables (all five worked examples recomputed), error codes, validation limits, scripts, dependencies, `render.yaml`, and the frontend file list. The backend sections were accurate.
-- Found and corrected the stale or missing parts: the README predated the redesign (component list, `confirm()` dialog, phone layout, 180 tests, bundle size); it had no AI Usage Log section; and its "not deployed yet" status was out of date. A read-only look at the author's Render account found a running `production-order-api` service, and probes of its public URL confirmed the health check, the `401` on unauthenticated order requests, and no CORS approval for a foreign origin. No Vercel project could be confirmed (the connector was not authorised for that account), so the frontend URL is left for the author to add.
-- Added a system overview diagram, labelled implemented versus recommended scalability work, added the AI Usage Log section to the README, and added entries 9–11 here (entries 9 and 10 cover sessions that this log had not recorded).
-- Did not touch application code or tests.
+### W10a prompt (12-04)
 
-**Author's decisions:** none were needed beyond the instruction block above.
+<details>
+<summary>"Act as a Principal Full-Stack Engineer and Hiring Reviewer…" (full text, from the session record)</summary>
 
-**Verification**
+```text
+Act as a Principal Full-Stack Engineer and Hiring Reviewer evaluating this repository for a Senior Full-Stack Developer technical assessment at SuDu AI. Inspect the frontend, backend, database layer, tests, and documentation in detail, and evaluate the project across these seven criteria:
 
-- Re-ran both suites with coverage on 2026-12-04: backend 241 passed (97.7% statements, 94.7% branches), frontend 221 passed (97.5%, 92.1%); `npm audit` re-run (same advisories); `git ls-remote` showed GitHub's `main` equal to the local HEAD at the time of checking.
-- A script checked that every README anchor and linked path resolves.
+Code Quality: Audit clarity, modularity, folder structure, error handling, and adherence to DRY and SOLID principles.
 
-**Follow-up in the same session: the live frontend.** The author then pasted the Vercel production URL and the production sign-in details (the password is deliberately not copied into this repository or this log). The AI ran the deployed app in a real browser: a wrong password was rejected, the right one signed in and loaded 9 orders from the Render API, an order was created from the three brief fields, started (score 43, matching the formula), kept through a reload, then deleted, and the session was signed out. A first attempt at the delete step failed because the script looked for the wrong dialog role (`alertdialog`); the AI checked that the test order still existed, finished the clean-up and confirmed the board was back to its 9 orders. The README's "Live deployment" section records the result and what the test did not cover.
+Functionality: Verify that all core dashboard requirements (list, create, update) and validation/edge cases are completely and accurately implemented.
 
-**Information still needed from the author**
+Scalability: Assess forward-thinking design for larger datasets or distributed systems (e.g., server-side pagination/filtering, database indexing, N+1 query avoidance, caching/statelessness).
 
-- The prompts and replies for the initial build (entries 1–5, before `ec5c5ca`), if an AI tool was used.
+Testing: Evaluate unit test quality, edge-case coverage, and the clarity of the testing strategy.
 
----
+Documentation: Review the README and inline docs for completeness, clear stakeholder communication, and explicit documentation of AI usage.
 
-## How AI output was checked throughout
+Leadership & Ownership: Check whether key technical decisions, trade-offs, and system architecture choices are clearly articulated and justified for a senior engineer shaping SuDu AI’s architecture.
 
-- **Nothing was taken on trust.** Suspected bugs were reproduced before being fixed, and every fix started with a test that failed for the right reason.
-- **Documentation claims were checked against the running code**, not written from memory. Examples: API responses, error codes, contrast ratios, bundle size, and the score examples.
-- **Independent reviews** by a separate reviewer agent after each round of work, with every finding reproduced before acting on it.
-- **The author kept control of the repository.** In entries 6–8 all work was left uncommitted for review, as instructed. From entry 9 on, commits were made only when the author asked: the author ran the commits for `30a75fc` and `4e3c68d`, and the AI ran one (`80d7f2c`, the `.gitignore` change) because the author asked it to. Deployment was left to the author throughout.
+Bonus Features: Evaluate optional implementations (auth, AI features, deployment) and creative solutions aligned with SuDu AI’s mission.
+
+For each criterion, provide: (a) what is done well, (b) specific gaps or weaknesses with exact file paths and line references, and (c) concrete fixes ranked by impact.
+```
+
+</details>
+
+The author's reply at 20:26, which answers a numbered list not preserved in the saved text:
+
+```text
+1.add the cold start "waking up the server" message 
+2.yes add on
+3. yes
+4. yess add on
+5. yes
+```
+
+### W11 prompts (12-04)
+
+> run back previous session that havent finish yet
+
+> yes and make no mistake
+
+**AI output (summary).** A proposal to check sorting first and then add CI, as described in W11.
+
