@@ -219,6 +219,29 @@ describe('OrderTable.vue', () => {
       expect(rows.map((row) => row.classes().includes('order-row--overdue'))).toEqual([true, false, false, false]);
     });
 
+    it('opens an order\'s details from its order number', async () => {
+      const wrapper = mountTable();
+      const button = rowsOf(wrapper)[1].get('button[data-testid="open-order"]');
+
+      expect(button.text()).toBe('PO-2026-1002');
+      expect(button.attributes('aria-label')).toBe('PO-2026-1002: open details');
+      await button.trigger('click');
+
+      expect(wrapper.emitted('open-order')).toEqual([[2]]);
+    });
+
+    it('shows the units produced under each quantity', () => {
+      const orders = [{ ...sampleOrders[0], completed_quantity: 600 }, sampleOrders[1]];
+      const rows = rowsOf(mountTable({ orders }));
+
+      const meter = rows[0].get('.cell-qty [role="progressbar"]');
+      expect(meter.attributes('aria-label')).toBe('PO-2026-1001 production progress');
+      expect(meter.attributes('aria-valuetext')).toBe('600 of 1,200 units (50%)');
+      expect(rows[0].get('.cell-qty').text()).toContain('50%');
+      // An order sent without a produced count reads as nothing produced yet.
+      expect(rows[1].get('.cell-qty [role="progressbar"]').attributes('aria-valuenow')).toBe('0');
+    });
+
     it('says Unassigned for an order without a workstation and leaves out an empty SKU', () => {
       const order = { ...sampleOrders[0], id: 9, sku: '', workstation: '' };
       const [row] = rowsOf(mountTable({ orders: [order] }));

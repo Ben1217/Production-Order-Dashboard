@@ -68,7 +68,7 @@ export function createAuthService({ usersRepository, jwtSecret, tokenTtlSeconds,
 
   /** @returns {Promise<{ token: string, token_type: 'Bearer', expires_at: string, user: { username: string } }>} */
   async function login({ username, password }) {
-    const user = usersRepository.findByUsername(username);
+    const user = await usersRepository.findByUsername(username);
     const hashToCheck = user ? user.password_hash : await getDummyHash();
     const passwordMatches = await bcrypt.compare(password, hashToCheck);
 
@@ -99,7 +99,7 @@ export function createAuthService({ usersRepository, jwtSecret, tokenTtlSeconds,
     }
 
     const userId = Number(payload.sub);
-    const user = Number.isSafeInteger(userId) && userId > 0 ? usersRepository.findById(userId) : null;
+    const user = Number.isSafeInteger(userId) && userId > 0 ? await usersRepository.findById(userId) : null;
     if (!user) {
       throw invalidToken();
     }
@@ -113,15 +113,15 @@ export function createAuthService({ usersRepository, jwtSecret, tokenTtlSeconds,
    * @returns {Promise<'created' | 'updated' | 'unchanged'>}
    */
   async function ensureUser({ username, password }) {
-    const existing = usersRepository.findByUsername(username);
+    const existing = await usersRepository.findByUsername(username);
     if (!existing) {
-      usersRepository.create({ username, passwordHash: await bcrypt.hash(password, bcryptRounds) });
+      await usersRepository.create({ username, passwordHash: await bcrypt.hash(password, bcryptRounds) });
       return 'created';
     }
     if (await bcrypt.compare(password, existing.password_hash)) {
       return 'unchanged';
     }
-    usersRepository.updatePasswordHash(
+    await usersRepository.updatePasswordHash(
       existing.id,
       await bcrypt.hash(password, bcryptRounds),
       nowFn().toISOString(),
@@ -129,8 +129,9 @@ export function createAuthService({ usersRepository, jwtSecret, tokenTtlSeconds,
     return 'updated';
   }
 
-  function hasUsers() {
-    return usersRepository.count() > 0;
+  /** @returns {Promise<boolean>} */
+  async function hasUsers() {
+    return (await usersRepository.count()) > 0;
   }
 
   return { login, verifyToken, ensureUser, hasUsers };

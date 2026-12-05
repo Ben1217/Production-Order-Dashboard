@@ -6,8 +6,8 @@ This document records how AI assistance (Claude Code) was used to design, build,
 
 **Conventions used throughout**
 
-- Times are local (UTC+8). Dates are 2026-12-03 and 2026-12-04.
-- Tasks are numbered **W1–W12**. W1–W11 keep the numbers of the earlier version of this log (its old "12", a method note, is now folded into sections 3, 6 and 7). **W10a** and **W12** are new in this revision.
+- Times are local (UTC+8). Dates are 2026-12-03 to 2026-12-05.
+- Tasks are numbered **W1–W13**. W1–W11 keep the numbers of the earlier version of this log (its old "12", a method note, is now folded into sections 3, 6 and 7). **W10a** and **W12** were added in the W12 revision. **W13** (2026-12-05) was added afterwards; earlier entries were left as written, except status lines marked "updated in W13".
 - Evidence is labelled **Local** (run on the author's machine or a clean local clone), **Live** (observed against the deployed Vercel and Render services) or **Not done**.
 - Prompts are quoted **word for word**, typos included, and were not edited. Long ones are collapsed in section 11.
 - This log holds the author's prompts, summaries of what the AI did, and the evidence. It does not hold full AI transcripts. The raw session records are on the author's machine (`~/.claude/projects/…`), not in this repository.
@@ -17,19 +17,19 @@ This document records how AI assistance (Claude Code) was used to design, build,
 
 ## 1. Project Overview
 
-**What it is.** A full-stack dashboard for production (manufacturing) orders: create, list, search, filter, sort, paginate and update the status of orders, with a rule-based priority score and JWT sign-in. It was built as a take-home assignment for SuDu AI. The assignment brief is not stored in the repository; its text was pasted into the W7 prompt.
+**What it is.** A full-stack dashboard for production (manufacturing) orders: create, list, search, filter, sort, paginate and update the status of orders, with a rule-based priority score and JWT sign-in. Since W13 it also records produced quantities, explains each order's score, keeps each order's history, shows dashboard insights, exports CSV and is set up to keep its data in PostgreSQL on Render. It was built as a take-home assignment for SuDu AI. The assignment brief is not stored in the repository; its text was pasted into the W7 prompt.
 
-**Stack (checked against `package.json` on 2026-12-04).**
+**Stack (checked against `package.json` on 2026-12-05).**
 
 | Layer | Technology |
 | --- | --- |
-| Backend | Node.js 24.14.0, Express 4, built-in `node:sqlite`, Zod 3 (validation), `bcryptjs` (password hashing), `jose` (JWT), `express-rate-limit`, `cors` |
+| Backend | Node.js 24.14.0, Express 4, PostgreSQL through `pg` 8 (production) or built-in `node:sqlite` (local), Zod 3 (validation), `bcryptjs` (password hashing), `jose` (JWT), `express-rate-limit`, `cors` |
 | Frontend | Vue 3.5 (Composition API), Pinia 3, Vite 6 |
-| Tests | Vitest 3 (both packages), Supertest (HTTP integration, in-memory SQLite), jsdom (components) |
+| Tests | Vitest 3 (both packages), Supertest (HTTP integration, in-memory SQLite and PGlite), PGlite 0.6 (PostgreSQL in-process, since W13), jsdom (components) |
 | Hosting | Render (API, `render.yaml`), Vercel (frontend) |
-| CI | GitHub Actions, `.github/workflows/ci.yml` (not yet run on GitHub, see section 9) |
+| CI | GitHub Actions, `.github/workflows/ci.yml` (pushed in `e64aa2e`; its runs were not checked from this machine, see section 9; updated in W13) |
 
-**Architecture in one paragraph.** The backend is layered: routes → controllers → services → repositories, with pure domain modules (`statusTransitions.js`, `priorityScore.js`, `pagination.js`) that know nothing about HTTP or SQL. `createApp()` builds the Express app separately from `server.js`, so tests can run it against `:memory:` SQLite. The frontend keeps server state in Pinia stores behind one HTTP client; components are presentational.
+**Architecture in one paragraph.** The backend is layered: routes → controllers → services → repositories, with pure domain modules (`statusTransitions.js`, `priorityScore.js`, `pagination.js`) that know nothing about HTTP or SQL. `createApp()` builds the Express app separately from `server.js`, so tests can run it against `:memory:` SQLite (and, since W13, PGlite). Since W13 the repositories use a small `SqlClient` interface with a SQLite and a PostgreSQL implementation. The frontend keeps server state in Pinia stores behind one HTTP client; components are presentational.
 
 **Repository history and where AI fits**
 
@@ -41,7 +41,8 @@ This document records how AI assistance (Claude Code) was used to design, build,
 | `4e3c68d` | 12-04 16:24 | feat: redesign dashboard UI with KPI summary, toolbar and confirm dialog | W9 |
 | `80d7f2c` | 12-04 16:30 | chore: ignore Playwright MCP output folder | W9 (the only commit run by the AI, at the author's request) |
 | `4d72ffe` | 12-04 18:10 | docs: record live deployment test and sync README with current state | W10 |
-| not committed | | `.github/workflows/ci.yml`, README edits, and this log | W11, W12 |
+| `e64aa2e` | 12-04 22:39 | ci: add test workflow and update AI usage log | W11, W12 (row updated in W13) |
+| the commit after `e64aa2e` | 12-05 or later | The seven improvements, `render.yaml`, the README and the W13 entries in this log, committed and pushed by the author (D24) | W13 |
 
 The author made the commits `30a75fc`, `4e3c68d` and `4d72ffe`: no AI commit command for them appears in the session records. All AI work in W6 and W7 was left uncommitted until the author had reviewed it.
 
@@ -64,6 +65,7 @@ The author made the commits `30a75fc`, `4e3c68d` and `4d72ffe`: no AI commit com
 | W10a | 12-04 18:33–20:28 | Claude Opus 5.5 | `16957640` |
 | W11 | 12-04 20:36–21:51 | **Claude Opus 5.5** | `14c094b4` (every assistant record Opus 5.5) |
 | W12 | 12-04 22:09 | Claude Sonnet 5.5 | `c063d1ef` |
+| W13 | 12-05 16:26–17:37, then from 17:48 | Claude Opus 5.5 | `4af6ee9a` (684 assistant records), `70cbc52e` (456); every one Opus 5.5 |
 
 **Correction made in this revision.** The earlier version of this log said Opus 5.5 did entries 6–10 and 12 and Sonnet 5.5 did entry 11. The records show otherwise:
 
@@ -84,7 +86,7 @@ The sessions follow the same loop. The author sets the requirement and the const
 2. **AI audits before changing anything.** In W6 it traced the code and reproduced suspected bugs with throwaway scripts outside the repository. In W9 the author asked for analysis and a plan with no code changes first, and the AI ran the app in a browser and measured the layout before proposing anything.
 3. **AI asks, author answers.** At each branch the AI stopped with a short list of options. The author's answers are recorded word for word (W6, W7, W9).
 4. **Tests first.** Each confirmed defect got a failing regression test before the fix (W6, W7).
-5. **Independent review.** A separate reviewer sub-agent (itself an AI, not a human) read the diff after W6, W7 and W9. Each finding was reproduced before acting on it.
+5. **Independent review.** A separate reviewer sub-agent (itself an AI, not a human) read the diff after W6, W7, W9 and W13 (in W13 a code reviewer and a security reviewer). Each finding was reproduced before acting on it.
 6. **Verify in the real thing.** Test suites with coverage, a production build, curl against a large database, and browser walkthroughs; for deployment, the live app (section 7).
 7. **Author owns the repository.** W6 and W7 were left uncommitted for review, as instructed. The author ran the feature commits and did the deployment on Render and Vercel. The AI looked at the Render account read-only through a connector in W10 and did not deploy.
 
@@ -96,7 +98,7 @@ The sessions follow the same loop. The author sets the requirement and the const
 
 | Area | Decision | Reasoning | Origin | Evidence |
 | --- | --- | --- | --- | --- |
-| Persistence | `node:sqlite` with raw, parameterised SQL (`?`), no ORM | Keeps SQL visible and reviewable; no database server to install; `:memory:` databases make API tests isolated and deterministic | AI proposal; author chose the SQL dialect and no ORM | `backend/src/db/schema.sql`, `repositories/orders.repository.js`, `config/database.js` |
+| Persistence | `node:sqlite` with raw, parameterised SQL (`?`), no ORM | Keeps SQL visible and reviewable; no database server to install; `:memory:` databases make API tests isolated and deterministic | AI proposal; author chose the SQL dialect and no ORM | `backend/src/db/schema.sql` (until W13; now migration 1 in `db/migrations.js`), `repositories/orders.repository.js`, `config/database.js` |
 | Layering | routes → controllers → services → repositories; pure domain modules | Domain rules testable without HTTP or SQL; `nowFn` injected into the service so tests need no global `Date` mocking | AI design; author review | `backend/src/` |
 | Status rules | Five states with explicit transitions; terminal states (`completed`, `cancelled`) lock the spec | A finished order cannot reappear as waiting; audit accuracy | AI design; author review | `domain/statusTransitions.js` |
 | Priority score | Deterministic rule-based score: tier weight, UTC calendar-day urgency, `log` of quantity, execution-state modifier; terminal orders score 0. Explained in the UI as not a trained model | Transparent and testable; `Date.UTC` day normalisation avoids timezone off-by-one errors; computed on every read so it follows edits and the calendar | AI design; author review; author's W7 instruction to document it as rule-based | `domain/priorityScore.js`, README "Priority score" |
@@ -108,6 +110,10 @@ The sessions follow the same loop. The author sets the requirement and the const
 | Token storage | `sessionStorage`, with expiry timer and sign-out on a 401 for the current token | An `httpOnly` cookie would need CSRF protection and cross-site cookie settings between two hosts; the app renders no untrusted HTML. Trade-off documented | Deferred (D11) | README, `frontend/src/stores/auth.js` |
 | Frontend state | Pinia stores, one HTTP client that adds the token and ends the session on 401; per-row `updatingIds` so one status change does not lock the table | Clear single owner for server state; narrow loading states | AI; author review | `frontend/src/stores/orders.js`, `frontend/src/api/httpClient.js` |
 | UI system | Shared design tokens in `frontend/src/styles/`; KPI cards that filter by status; toolbar; accessible confirm dialog instead of `confirm()`; card layout for narrow screens | Consistency and clarity for non-technical stakeholders; contrast and touch targets measured | AI proposal; author chose Option A and the extras (D13, D14) | `KpiSummary.vue`, `OrderToolbar.vue`, `ConfirmDialog.vue` |
+| Persistence (W13) | PostgreSQL through `pg` when `DATABASE_URL` is set, SQLite otherwise, behind one `SqlClient` interface; versioned migrations in `schema_migrations` replace `schema.sql`; Render's free PostgreSQL in `render.yaml` | Render's free web service loses a SQLite file on every restart, while a managed database keeps the data; SQLite keeps local setup free of servers; migrations upgrade existing databases in place | AI evaluation and proposal; author chose the free plan (D21) | `backend/src/db/`, `config/database.js`, `render.yaml` |
+| Production quantity (W13) | `completed_quantity` stored; remaining units and percentage computed on read; units only after the start, never above plan; Complete fills to plan | Derived values can't drift from stored ones; the rules follow the status lifecycle | AI proposal; author chose "Fill to planned" (D23) | `domain/production.js`, `services/orders.service.js` |
+| History (W13) | `order_activity` rows written in the same transaction as each change, with the signed-in username | A change and its record can't disagree; no extra infrastructure | AI | `repositories/activity.repository.js` |
+| Score explanation (W13) | The breakdown uses the same factor function as the score; formula and tiers unchanged | The explanation can't disagree with the score | AI; the author's instruction to preserve the formula | `domain/priorityScore.js` |
 
 **Deferred or rejected.** Upgrading Zod to 4.x for advisory GHSA-mrhx-c7xc-m3w5 (a major upgrade touching every schema): the exposed array schema is de-duplicated and capped instead, and the advisory is documented. Token revocation (denylist or refresh tokens): documented as a limitation. See D5, D11 and D12.
 
@@ -217,6 +223,23 @@ This session was not in the earlier log. It is recorded here from the session re
   - W10's start time was given as "about 16:30"; the record shows the prompt at 16:50 (16:30 was a context continuation).
   - W10a was missing.
 
+### W13. Seven improvements, from production tracking to PostgreSQL (12-05, 16:26–17:37 and from 17:48) · Opus 5.5
+
+- **Objective.** Implement seven specific missing features without rebuilding the application or duplicating features; keep the scoring formula and its four tiers, authentication, server-side pagination, filtering, validation and the existing tests; verify before claiming anything is finished. The prompt is in section 11.
+- **AI contribution.** Inspected the repository against the seven items before changing anything (for example, `PATCH /api/orders/:id` could already edit an order's details but the dashboard had no form for it, and there was no produced quantity, history, export or lasting database on Render), asked three questions (D21–D23), then implemented the items with tests. The first session ran out of context at 17:37; the second resumed from its summary with "continue and make no mistake".
+- **Developer decisions.** D21–D23.
+- **Implementation.**
+  1. *Production quantity.* Migration 2 adds `completed_quantity` (0 up to the planned quantity; completed orders are filled to plan). `remaining_quantity` and `progress_percent` are computed on read. Units can be recorded only after the order has started (`409 ORDER_NOT_STARTED`) and never above plan, and the plan can't drop below the units made. Progress bars and a record form are in the detail panel.
+  2. *Editing.* The existing `OrderForm` is reused in the detail panel and sends only the changed fields to the existing `PATCH /api/orders/:id`.
+  3. *Score explanation.* `explainPriorityScore` uses the same factor function as the score, and `GET /api/orders/:id` returns it as `priority_breakdown`. The formula and tiers did not change: scored with the committed and the current code, 5,000 generated orders got identical scores at two dates.
+  4. *Details and history.* Migration 3 adds `order_activity`. Every create, edit, production update and status change writes entries in the same transaction, with the signed-in username. `GET /api/orders/:id/activity`; `OrderDetailPanel` (a native `<dialog>`) with `ActivityTimeline`.
+  5. *Dashboard.* `dueSoonCount`, an attention list and production totals in the list's `summary`; a `due` filter (`overdue`, `due_soon`) on the API, the summary cards and the toolbar; `DashboardInsights` with a status chart and planned-versus-produced bars per workstation.
+  6. *CSV export.* `GET /api/orders/export.csv` with the list's filters and sort, every page, a byte-order mark and a formula-injection guard; an Export CSV button.
+  7. *Persistence.* A `SqlClient` interface with SQLite and PostgreSQL (`pg`) implementations; versioned migrations recorded in `schema_migrations` replace `schema.sql`; a row lock and advisory locks on PostgreSQL; a copy tool from SQLite to PostgreSQL; `render.yaml` adds a free Render PostgreSQL database and `DATABASE_URL`. The database tests run on SQLite and on PGlite.
+- **Review.** A code-review and a security-review sub-agent read the finished changes. Their findings and the fixes, each made test first, are in section 8, rows 23–27.
+- **Verification.** Section 7. **Not done yet:** the deployment and the live restart test, which wait for the author's approval (D22), and any run against a PostgreSQL server (only PGlite, in-process).
+- **Evidence.** Uncommitted at the time of writing. The AI committed, pushed and deployed nothing, and only read the Render account.
+
 ---
 
 ## 6. Developer Decisions and Code Review
@@ -254,6 +277,10 @@ This session was not in the earlier log. It is recorded here from the session re
 | D18 | W10 | Production password | Not copied into the repository or this log | AI, following the instruction on credentials |
 | D19 | W11 | Change sorting? | No; it is not a bug | AI finding; author approved the plan |
 | D20 | W11 | CI, linting, audit trail | Add CI only; linting and audit trail left optional | Author approved the plan |
+| D21 | W13 | Production database for the Render API | "Render Postgres, free" (it expires 30 days after creation; the README documents this and the upgrade path) | Explicit |
+| D22 | W13 | What the AI may do on Render and GitHub once the tests pass | "Ask me at each step": ask before creating the database, before committing and before pushing | Explicit |
+| D23 | W13 | Produced quantity when an order is completed | "Fill to planned (Recommended)" | Explicit |
+| D24 | W13 | The three deployment steps of D22 | Creating the free Render database approved; the author commits and pushes by hand, and the push makes the Blueprint create the database | Explicit |
 
 **Review gates.** (1) Nothing committed until the author reviewed it (W6–W7). (2) Reviewer sub-agent after W6, W7 and W9 (section 8). (3) Every documentation claim checked against running code or configuration, not written from memory (W7, W10, W12). (4) The author ran the commits `30a75fc`, `4e3c68d`, `4d72ffe`.
 
@@ -290,6 +317,20 @@ Coverage uses V8 and excludes `backend/src/server.js` (process entry point, exer
 
 **Not done** (also in section 10): screen-reader testing; an axe or Lighthouse audit; any browser other than Chromium; `actionlint`; running the suites on Linux; a run of the CI workflow on GitHub; linting (no linter is configured); coverage thresholds; committed end-to-end browser tests (browser checks were manual or scripted outside the repository); any human code review.
 
+**W13 (Local, 2026-12-05, Windows, Node v24.14.0, `TZ=UTC`):**
+
+| Check | Command or method | Result |
+| --- | --- | --- |
+| Backend tests and coverage | `cd backend && npm run test:coverage` | 25 file runs: 17 on SQLite, and the 8 database test files again on PGlite. **542 passed** (349 + 193). Statements 95.82%, branches 94.55% (625 of 661), functions 96.2%, lines 95.82% |
+| Frontend tests and coverage | `cd frontend && npm run test:coverage` | 26 files, **341 passed**, no warnings. Statements 98.41%, branches 91.17%, functions 91.26%, lines 98.41% |
+| Frontend production build | `npx vite build` | Succeeds: 72 modules; JS 163.62 kB (56.92 kB gzip), CSS 44.47 kB (7.61 kB gzip) |
+| Score formula unchanged | Committed and current `priorityScore.js` on the same 5,000 generated orders, at two dates | 0 differences |
+| Upgrade of an existing database | The API started on the author's local SQLite file (backed up first) | Every order kept; progress and history filled in |
+| Data kept across a restart | Local API restarted on the same SQLite file | Changes still there |
+| Browser | Local API (`npm start`) and Vite, Chromium, 320, 1,024 and 1,440 px | New views without sideways overflow; no console errors |
+
+**Not done in W13:** the deployment and a restart test on Render; any run against a PostgreSQL server; a script-measured contrast check of the new views. (The figures above are from the final run, after the fixes from the W13 reviews in section 8, rows 23–27.)
+
 ---
 
 ## 8. Independent Review and Bug Fixes
@@ -316,8 +357,17 @@ Coverage uses V8 and excludes `backend/src/server.js` (process entry point, exer
 | 16 | W9 | "1 day overdue" hint split over two lines on wide screens | Browser measurement | Stays on one line |
 | 17 | W9 | Five other reviewer notes (for example no fade on the confirm dialog while the list reloads) | Reviewer | Tested against the running app; not problems, or left alone |
 | 18 | W11 | Is in-memory sorting a correctness bug? | AI check | No: the order is correct across pages (existing test); a scaling trade-off only |
+| 19 | W13 | The README's list example gave an average score of 55; the committed code gives 53 for the same generated orders | AI check while updating the README | Example corrected. The scores themselves are identical before and after W13 |
+| 20 | W13 | Inside the detail panel, the edit form's title was an `h2` below the panel's `h3` sections | AI check | `OrderForm` takes a `headingLevel`; the panel passes 4; tests updated and added |
+| 21 | W13 | While adding the export button to `App.vue`, the AI removed the `results-help` class and its CSS rule by mistake | AI, reviewing its own diff | Restored |
+| 22 | W13 | Two code comments named `src/db/index.js`, which does not exist | AI check while updating the README | Now point to `SqlClient` in `src/config/database.js` |
+| 23 | W13 | An order id above 2,147,483,647, or a NUL character in a text field or the `search` or `workstation` filter, passed validation. SQLite then answered 404 or saved it; PostgreSQL would answer 500 | Reviewer (code), medium. Reproduced: the new tests got 500 on PGlite and 404, 200 or 201 on SQLite. The AI added the sign-in username, which had the same gap | Refused in validation with 400 on both databases; tests first |
+| 24 | W13 | A save refused with 404 or 409 (the order deleted, completed or cancelled elsewhere) left the list and the detail panel out of date, with the edit form still open | Reviewer (code), low. Reproduced in store and panel tests | The list and the open order are reloaded before the error is shown; for a closed order the panel says "Not saved." and moves focus to Close; tests first |
+| 25 | W13 | Esc while editing in the detail panel closed the whole panel and dropped the typed changes | Reviewer (code), low | Esc now closes only the edit form, like its Cancel button; the typed changes are still dropped, as with Cancel. Test first |
+| 26 | W13 | TLS depends on the `sslmode` in the URL; only sign-in is rate limited and the export has no row cap; the copy tool upgrades its source SQLite file in place and, without `--from`, reads `DB_PATH` | Reviewer (security), all low | Documented in the README (copy tool, database access, known limitations); no code change |
+| 27 | W13 | Left unverified by the code reviewer: does Render accept a database with no `ipAllowList`, and does `sslmode=verify-full` work on Render's external URL? | Reviewer (code) | Render's Blueprint documentation: allowed, and the database then accepts any IP that has the password (the README now says so). The second can only be tried against a real database; the README says it is untried and gives a weaker fallback |
 
-The W9 review found no functional regressions and nothing critical or high (six low-severity notes in total). The W6 and W7 reviews found nothing critical or high. **Process note (W10):** the first live delete attempt failed because the script looked for the wrong dialog role; the AI confirmed the test order still existed before finishing the clean-up. **Tooling note (W9):** `npm run dev` for the backend once restarted mid-request, which appeared as an HTTP 500 on sign-in; `npm start` was stable, so it was a local tooling issue, not a code defect.
+The W9 review found no functional regressions and nothing critical or high (six low-severity notes in total). The W6 and W7 reviews found nothing critical or high. The W13 code and security reviews also found nothing critical or high: one medium finding (row 23), two low code findings (rows 24–25) and three low security notes (row 26). **Process note (W10):** the first live delete attempt failed because the script looked for the wrong dialog role; the AI confirmed the test order still existed before finishing the clean-up. **Tooling note (W9):** `npm run dev` for the backend once restarted mid-request, which appeared as an HTTP 500 on sign-in; `npm start` was stable, so it was a local tooling issue, not a code defect.
 
 ---
 
@@ -325,9 +375,9 @@ The W9 review found no functional regressions and nothing critical or high (six 
 
 **Topology.** Vercel serves the static Vue build and calls the Render-hosted API over HTTPS (`VITE_API_BASE_URL`, including `/api`). The API reads its settings from environment variables. `render.yaml` sets Node 24.14.0, `NODE_ENV=production` and `TRUST_PROXY=1`, and Render generates `JWT_SECRET`. `CORS_ORIGIN` is set to the Vercel origin. The README lists the live URLs and the full steps.
 
-**Persistence.** The Render free plan has no persistent disk, so the SQLite file is lost on redeploy, restart or idle spin-down, and the service restarts with the 9 sample orders. This is documented in the README. A paid instance with a disk, or PostgreSQL, is the proposed fix and is **not** implemented.
+**Persistence.** The Render free plan has no persistent disk, so the SQLite file is lost on redeploy, restart or idle spin-down, and the service restarts with the 9 sample orders. This is documented in the README. A paid instance with a disk, or PostgreSQL, is the proposed fix and is **not** implemented. *Updated in W13:* `render.yaml` now adds a free Render PostgreSQL database and passes its internal URL to the API as `DATABASE_URL`. It is **not deployed yet**: creating the database and pushing wait for the author's approval (D22), and persistence across a restart on Render is still to be verified.
 
-**Who did what.** The AI prepared the configuration (W7). The author created the hosting projects and deployed. The AI's access to Render in W10 was read-only.
+**Who did what.** The AI prepared the configuration (W7). The author created the hosting projects and deployed. The AI's access to Render in W10 was read-only, and so was its access in W13 (the Blueprint and the service's settings).
 
 | Check | Environment | Result |
 | --- | --- | --- |
@@ -335,7 +385,9 @@ The W9 review found no functional regressions and nothing critical or high (six 
 | Health, unauthenticated `401`, no CORS approval for a foreign origin | **Live** (W10) | Passed |
 | Full browser flow on the Vercel production URL | **Live** (W10) | Passed |
 | CI workflow commands on a clean clone | Local (W11) | Passed |
-| CI workflow on GitHub Actions | Not done | **No run recorded**; the file is uncommitted and `actionlint` was not run |
+| CI workflow on GitHub Actions | Not checked | Committed and pushed in `e64aa2e`; its runs on GitHub were not checked from this machine, and `actionlint` was not run (updated in W13) |
+| W13 test suites, build, database upgrade, browser checks | Local (W13) | Passed (section 7) |
+| PostgreSQL on Render, data kept after a restart | **Live**, not done | Waiting for the author's approval (D22) |
 
 **CI as written.** `.github/workflows/ci.yml` runs on push to `main` and on pull requests. Two jobs on `ubuntu-latest` with Node 24.14.0 and an npm cache: backend (`npm ci`, `npm test`) and frontend (`npm ci`, `npm test`, `npm run build`). There is no lint step, no coverage gate and no deployment step in the workflow.
 
@@ -347,7 +399,7 @@ The W9 review found no functional regressions and nothing critical or high (six 
 
 - The score is a transparent rule set, not a trained model. Sorting happens in memory because the score depends on the date; it is measured up to 100k orders and will need redesign well beyond that.
 - Tokens are not revocable before they expire; they are stored in `sessionStorage`.
-- The Render free plan loses data on restart and takes up to about a minute to start after idle.
+- The Render free web service takes up to about a minute to start after idle. Until W13 is deployed it also loses its data on restart; after that the data is in a free PostgreSQL database that expires 30 days after creation unless upgraded (README, "Database on Render").
 - Accessibility work covered contrast, focus, labels, `aria-sort` and live regions, checked by scripts and a browser. No screen-reader test, no axe or Lighthouse audit, no browser other than Chromium.
 - All reviews of the AI's work were by the author and by AI reviewer sub-agents. No human peer review is recorded.
 
@@ -356,9 +408,8 @@ The W9 review found no functional regressions and nothing critical or high (six 
 - Linting. No linter or lint script exists.
 - A coverage threshold or a CI coverage gate.
 - Committed end-to-end browser tests.
-- An audit trail of status changes.
 - Upgrading Zod to 4.x; `httpOnly` cookie with CSRF protection; token revocation or refresh tokens.
-- A persistent database on Render, caching, and a database-side score for very large tables.
+- Caching, and a database-side score for very large tables. (A persistent database on Render and an order history are implemented in W13; the database is not deployed yet.)
 - The cold-start "waking up the server" notice: approved at 20:26 (W10a) but **not present in the code** (only a README note describes cold starts).
 
 **Open items for the author to confirm**
@@ -367,9 +418,10 @@ The W9 review found no functional regressions and nothing critical or high (six 
 2. **W1–W5.** The prompts, the replies and the model for the initial build are not available. If an AI tool was used and a record exists, supply it. If no record exists, this section stays as it is.
 3. **W10a.** Whether its findings should be summarised here, and the questions behind the five numbered answers at 20:26.
 4. **Cold-start notice.** Implement it, or record that it was dropped.
-5. **W11 and CI.** The workflow and this log are uncommitted; the first real run happens on GitHub after the author commits and pushes.
+5. **W11 and CI.** Committed and pushed in `e64aa2e`; check the workflow's runs on GitHub, which are not visible from this machine (updated in W13).
 6. **Side sessions.** Confirm that the git-commit side conversations (Sonnet 5.5 and Haiku 5.5) changed no project file, as the commit history suggests.
 7. **Who ran `4d72ffe`.** The records show no AI commit command for it; confirm it was the author.
+8. **W13 deployment.** The database is approved, and the author commits and pushes (D24). After the push, check that the Blueprint sync creates the database (its previous sync, on 12-03, ended in "error") and that the API's startup log says PostgreSQL. Then run the live restart test.
 
 ---
 
@@ -390,6 +442,10 @@ Prompts are verbatim. "AI output" is a summary of what the AI returned, not a tr
 | 12-04 18:33 | Pasted: "Act as a Principal Full-Stack Engineer and Hiring Reviewer…" | W10a |
 | 12-04 20:36 | "run back previous session that havent finish yet"; "yes and make no mistake" | W11 |
 | 12-04 22:09 | Pasted: "I want you to professionally review and improve my existing `AI_USAGE.md`…" | W12 |
+| 12-05 16:26 | Pasted: "I have reviewed my existing Production Order Dashboard and compared the README against the new development requirements…" | W13 |
+| 12-05 16:36 | Answers to three questions: "Render Postgres, free"; "Ask me at each step"; "Fill to planned (Recommended)" | W13 |
+| 12-05 17:48 | "continue and make no mistake" | W13 |
+| 12-05 23:44 | "yes i appove creating the free database and step 2 and 3 i manually do it" | W13 (D24) |
 
 ### W6 prompts (12-03)
 
@@ -825,4 +881,82 @@ The author's reply at 20:26, which answers a numbered list not preserved in the 
 > yes and make no mistake
 
 **AI output (summary).** A proposal to check sorting first and then add CI, as described in W11.
+
+### W13 prompts (12-05)
+
+Pasted at 16:26:
+
+```text
+I have reviewed my existing Production Order Dashboard and compared the README against the new development requirements.
+
+I do NOT want to rebuild the application or duplicate existing features.
+
+Please focus on improving the existing project by implementing these specific missing features:
+
+1. **Production Quantity Tracking**
+   - Add completed quantity.
+   - Calculate remaining quantity.
+   - Calculate production progress percentage.
+   - Display a progress bar.
+   - Validate quantity updates.
+
+2. **Complete Order Editing**
+   - Implement the missing frontend edit form.
+   - Reuse the existing PATCH API and OrderForm where appropriate.
+
+3. **Priority Score Explanation**
+   - Show why each individual order received its priority score.
+   - Preserve the existing four priority tiers and scoring formula.
+
+4. **Order Details and Activity History**
+   - Add an individual order detail panel.
+   - Show complete order information.
+   - Record creation, editing, status changes and quantity updates.
+
+5. **Dashboard Enhancements**
+   - Improve the existing KPI summary.
+   - Add orders requiring attention.
+   - Add overdue and upcoming deadline filtering.
+   - Add a production status chart.
+   - Add planned versus completed production analytics.
+
+6. **CSV Export**
+   - Allow users to export production orders.
+   - Respect the currently selected search and filters.
+
+7. **Database Persistence**
+   - Resolve the existing SQLite persistence limitation on Render.
+   - Evaluate migration to PostgreSQL.
+   - Preserve existing data and verify persistence after restarts.
+
+Before implementation, inspect the entire repository and confirm which features already exist.
+
+Keep the existing Vue 3, Pinia, Express, SQLite/PostgreSQL architecture and UI/UX Pro Max design system where appropriate.
+
+Do not downgrade existing functionality, especially the priority scoring system, authentication, server-side pagination, filtering, validation and existing tests.
+
+I prefer implementing these seven improvements properly rather than introducing many unnecessary ERP features.
+
+After implementation, run the existing tests, add tests for new functionality, verify the frontend and backend integration, update README.md and verify the deployment.
+
+Do not claim any feature is finished unless it has actually been implemented and tested.
+```
+
+**AI output (summary).** An inspection of the repository against the seven items, then three questions. The questions as recorded, with the author's answers at 16:36:
+
+- "Production database for the Render API (fixing the data loss on restart). Render's docs: a FREE Render Postgres expires 30 days after creation and is deleted with its data 14 days later (no backups); the smallest paid plan has no expiry. Which should the deployment use?" **Answer:** "Render Postgres, free"
+- "Render and GitHub actions: pushing to main redeploys the live API (Render) and frontend (Vercel). What may I do once all tests pass locally?" **Answer:** "Ask me at each step"
+- "Quantity rule: when an order is marked Complete, what happens to its completed (produced) quantity?" **Answer:** "Fill to planned (Recommended)"
+
+At 17:48, after the first session ran out of context:
+
+> continue and make no mistake
+
+**AI output (summary).** The remaining work and checks described in W13, then the code and security reviews and their fixes (section 8, rows 23–27), and a request to approve the first of the three deployment steps.
+
+At 23:44, answering that request:
+
+> yes i appove creating the free database and step 2 and 3 i manually do it
+
+**AI output (summary).** Recorded as D24; checked what the commit would contain and read the Blueprint's status (read-only); handed the commit and push to the author with checks to run afterwards.
 

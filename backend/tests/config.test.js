@@ -24,6 +24,7 @@ describe('loadConfig', () => {
     expect(config).toEqual({
       port: 3001,
       dbPath: './data/production-orders.db',
+      databaseUrl: null,
       seedOnEmpty: true,
       corsOrigins: ['http://localhost:5173'],
       trustProxy: false,
@@ -41,6 +42,7 @@ describe('loadConfig', () => {
       devEnv({
         PORT: '8080',
         DB_PATH: '/var/data/orders.db',
+        DATABASE_URL: 'postgresql://orders:secret@db.internal:5432/orders',
         SEED_ON_EMPTY: 'false',
         CORS_ORIGIN: 'https://orders.example.com, https://preview.example.com/',
         TRUST_PROXY: '1',
@@ -53,6 +55,7 @@ describe('loadConfig', () => {
     expect(config).toMatchObject({
       port: 8080,
       dbPath: '/var/data/orders.db',
+      databaseUrl: 'postgresql://orders:secret@db.internal:5432/orders',
       seedOnEmpty: false,
       corsOrigins: ['https://orders.example.com', 'https://preview.example.com'],
       trustProxy: 1,
@@ -124,6 +127,16 @@ describe('loadConfig', () => {
     expect(configErrorFor(devEnv({ TRUST_PROXY: 'true' })).problems).toEqual([
       'TRUST_PROXY must be the number of proxies in front of the API (for example 1), or false.',
     ]);
+  });
+
+  it.each(['mysql://orders@db/orders', 'not a url'])('rejects DATABASE_URL=%j', (value) => {
+    expect(configErrorFor(devEnv({ DATABASE_URL: value })).problems).toEqual([
+      'DATABASE_URL must be a PostgreSQL connection string starting with postgres:// or postgresql://.',
+    ]);
+  });
+
+  it('treats an empty DATABASE_URL as unset, so the API uses SQLite', () => {
+    expect(loadConfig(devEnv({ DATABASE_URL: '  ' })).databaseUrl).toBeNull();
   });
 
   it.each(['4', '1441', 'eight hours'])('rejects JWT_TTL_MINUTES=%j', (value) => {

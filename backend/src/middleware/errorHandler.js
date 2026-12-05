@@ -3,9 +3,20 @@ import { ZodError } from 'zod';
 // node:sqlite reports constraint failures as ERR_SQLITE_ERROR with the extended result code.
 const SQLITE_CONSTRAINT_UNIQUE = 2067;
 
-// order_number is the only UNIQUE column, so a unique violation always means a duplicate order number.
+// PostgreSQL's unique_violation, and the constraint behind production_orders.order_number UNIQUE.
+const POSTGRES_UNIQUE_VIOLATION = '23505';
+const ORDER_NUMBER_CONSTRAINT = 'production_orders_order_number_key';
+
+/**
+ * A duplicate order number that got past the service's own check (two requests at once).
+ * On SQLite, order_number is the only UNIQUE column requests can write, so any unique
+ * violation is one; PostgreSQL names the constraint, so it is matched exactly.
+ */
 function isUniqueConstraintError(err) {
-  return err?.code === 'ERR_SQLITE_ERROR' && err?.errcode === SQLITE_CONSTRAINT_UNIQUE;
+  if (err?.code === 'ERR_SQLITE_ERROR') {
+    return err.errcode === SQLITE_CONSTRAINT_UNIQUE;
+  }
+  return err?.code === POSTGRES_UNIQUE_VIOLATION && err?.constraint === ORDER_NUMBER_CONSTRAINT;
 }
 
 function isExposedClientError(err) {

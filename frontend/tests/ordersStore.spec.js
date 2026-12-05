@@ -4,11 +4,18 @@ import { createPinia, setActivePinia } from 'pinia';
 vi.mock('../src/api/ordersApi.js', () => ({
   listOrders: vi.fn(),
   createOrder: vi.fn(),
+  updateOrder: vi.fn(),
   updateOrderStatus: vi.fn(),
   deleteOrder: vi.fn(),
+  exportOrdersCsv: vi.fn(),
+}));
+
+vi.mock('../src/utils/download.js', () => ({
+  downloadFile: vi.fn(),
 }));
 
 import * as ordersApi from '../src/api/ordersApi.js';
+import { downloadFile } from '../src/utils/download.js';
 import { useOrdersStore } from '../src/stores/orders.js';
 
 function buildListResult(orderNumbers, pagination = {}) {
@@ -321,6 +328,111 @@ describe('orders store', () => {
       expect(store.notice).toBeNull();
       expect(store.submitting).toBe(false);
       expect(ordersApi.listOrders).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('due-date filter', () => {
+    it('starts at "all", counts as a filter once set, and is cleared by a reset', async () => {
+      const store = useOrdersStore();
+      expect(store.filters.due).toBe('all');
+
+      await store.setFilter('due', 'overdue');
+      expect(lastListCall()).toMatchObject({ due: 'overdue', page: 1 });
+      expect(store.hasActiveFilters).toBe(true);
+
+      await store.resetFilters();
+      expect(store.filters.due).toBe('all');
+      expect(store.hasActiveFilters).toBe(false);
+    });
+  });
+
+  describe('saveOrder', () => {
+    it('saves the changes, announces them, reloads the list and returns the updated order', async () => {
+      const store = useOrdersStore();
+      vi.mocked(ordersApi.updateOrder).mockResolvedValueOnce({ id: 4, order_number: 'PO-4', quantity: 90 });
+
+      const updated = await store.saveOrder(4, { quantity: 90 });
+
+      expect(ordersApi.updateOrder).toHaveBeenCalledWith(4, { quantity: 90 });
+      expect(updated).toMatchObject({ id: 4, quantity: 90 });
+      expect(store.notice).toBe('Order PO-4 updated.');
+      expect(ordersApi.listOrders).toHaveBeenCalledTimes(1);
+    });
+
+    it('uses the caller\'s wording for the announcement', async () => {
+      const store = useOrdersStore();
+      vi.mocked(ordersApi.updateOrder).mockResolvedValueOnce({ id: 4, order_number: 'PO-4' });
+
+      await store.saveOrder(4, { completed_quantity: 5 }, { describe: (order) => `Logged ${order.order_number}.` });
+
+      expect(store.notice).toBe('Logged PO-4.');
+    });
+
+    it('rethrows a refused change for the form to show, without a page-level error or a reload', async () => {
+      const store = useOrdersStore();
+      const failure = apiError(400, 'Quantity cannot be less than the 30 units already produced.');
+      vi.mocked(ordersApi.updateOrder).mockRejectedValueOnce(failure);
+
+      await expect(store.saveOrder(4, { quantity: 5 })).rejects.toBe(failure);
+
+      expect(store.error).toBeNull();
+      expect(store.notice).toBeNull();
+      expect(ordersApi.listOrders).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      [404, 'Production order #4 was not found.'],
+      [409, 'Cannot modify order #4 while in terminal status "completed".'],
+    ])('reloads the list, then rethrows, when the order changed elsewhere (%i)', async (status, message) => {
+      const store = useOrdersStore();
+      const failure = apiError(status, message);
+      vi.mocked(ordersApi.updateOrder).mockRejectedValueOnce(failure);
+
+      await expect(store.saveOrder(4, { quantity: 5 })).rejects.toBe(failure);
+
+      expect(ordersApi.listOrders).toHaveBeenCalledTimes(1);
+      expect(store.error).toBeNull();
+    });
+
+    it('returns null, changing nothing, when the session ended while saving', async () => {
+      const store = useOrdersStore();
+      const reply = createDeferred();
+      vi.mocked(ordersApi.updateOrder).mockReturnValueOnce(reply.promise);
+
+      const saving = store.saveOrder(4, { quantity: 5 });
+      store.reset();
+      reply.resolve({ id: 4, order_number: 'PO-4' });
+
+      expect(await saving).toBeNull();
+      expect(store.notice).toBeNull();
+      expect(ordersApi.listOrders).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('exportCsv', () => {
+    it('downloads the orders matching the current filters and announces the file', async () => {
+      const store = useOrdersStore();
+      await store.setFilter('due', 'due_soon');
+      const blob = new Blob(['csv']);
+      vi.mocked(ordersApi.exportOrdersCsv).mockResolvedValueOnce({ blob, filename: 'orders.csv' });
+
+      expect(await store.exportCsv()).toBe(true);
+
+      expect(ordersApi.exportOrdersCsv).toHaveBeenCalledWith(expect.objectContaining({ due: 'due_soon' }));
+      expect(downloadFile).toHaveBeenCalledWith(blob, 'orders.csv');
+      expect(store.notice).toBe('Downloaded orders.csv.');
+      expect(store.exporting).toBe(false);
+    });
+
+    it('reports a failed export as a page-level error', async () => {
+      const store = useOrdersStore();
+      vi.mocked(ordersApi.exportOrdersCsv).mockRejectedValueOnce(apiError(500, 'Export failed.'));
+
+      expect(await store.exportCsv()).toBe(false);
+
+      expect(downloadFile).not.toHaveBeenCalled();
+      expect(store.error).toBe('Export failed.');
+      expect(store.exporting).toBe(false);
     });
   });
 

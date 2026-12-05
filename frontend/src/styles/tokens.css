@@ -55,6 +55,12 @@
 
   --color-focus: #0369a1;
 
+  /* Data (charts and progress meters): one sequential blue, never a status colour.
+     The fill clears 3:1 against the white surface and against its own lighter track. */
+  --color-data: #257de0;
+  --color-data-track: #cce3fd;
+  --color-chart-grid: #e2e8f0;
+
   /* Type: the device's own font, so nothing extra downloads */
   --font-sans: system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
   --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;

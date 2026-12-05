@@ -1,12 +1,13 @@
 <script setup>
 import { computed } from 'vue';
+import { DUE_FILTER_ALL, DUE_SOON_DAYS } from '../constants/dueFilters.js';
 import { ACTIVE_STATUSES } from '../constants/orderStatuses.js';
 
 /**
  * The board-wide summary cards. The numbers cover every order (the API computes them
  * before filtering), so they do not change with search or filters. The cards that match
- * a status filter are buttons: selecting one shows those orders in the list, and
- * selecting it again shows every order.
+ * a status or due-date filter are buttons: selecting one shows those orders in the list,
+ * and selecting it again shows every order.
  */
 const props = defineProps({
   /** `summary` from the API. */
@@ -19,9 +20,14 @@ const props = defineProps({
     type: Array,
     default: () => [],
   },
+  /** The due-date filter currently applied to the list: 'all', 'overdue' or 'due_soon'. */
+  selectedDue: {
+    type: String,
+    default: DUE_FILTER_ALL,
+  },
 });
 
-const emit = defineEmits(['filter-statuses']);
+const emit = defineEmits(['filter-statuses', 'filter-due']);
 
 const numberFormat = new Intl.NumberFormat('en-US');
 
@@ -33,7 +39,7 @@ function isSameSelection(statuses) {
 }
 
 const cards = computed(() => {
-  const { activeCount, overdueCount, averagePriorityScore, byStatus } = props.summary;
+  const { activeCount, overdueCount, dueSoonCount = 0, averagePriorityScore, byStatus } = props.summary;
   const hasOverdue = overdueCount > 0;
   return [
     {
@@ -63,6 +69,14 @@ const cards = computed(() => {
       value: numberFormat.format(overdueCount),
       note: hasOverdue ? 'Needs attention' : 'Nothing is late',
       tone: hasOverdue ? 'danger' : null,
+      due: 'overdue',
+    },
+    {
+      key: 'due_soon',
+      label: `Due within ${DUE_SOON_DAYS} days`,
+      value: numberFormat.format(dueSoonCount),
+      note: 'Active, not late yet',
+      due: 'due_soon',
     },
     {
       key: 'average',
@@ -73,11 +87,16 @@ const cards = computed(() => {
     },
   ].map((card) => ({
     ...card,
-    isSelected: card.statuses ? isSameSelection(card.statuses) : false,
+    isAction: Boolean(card.statuses || card.due),
+    isSelected: card.statuses ? isSameSelection(card.statuses) : card.due === props.selectedDue,
   }));
 });
 
 function toggleFilter(card) {
+  if (card.due) {
+    emit('filter-due', card.isSelected ? DUE_FILTER_ALL : card.due);
+    return;
+  }
   emit('filter-statuses', card.isSelected ? [] : [...card.statuses]);
 }
 </script>
@@ -92,10 +111,10 @@ function toggleFilter(card) {
     <div class="kpi-grid">
       <template v-for="card in cards" :key="card.key">
         <button
-          v-if="card.statuses"
+          v-if="card.isAction"
           type="button"
           class="kpi-card kpi-card--action"
-          :class="{ 'kpi-card--selected': card.isSelected }"
+          :class="{ 'kpi-card--selected': card.isSelected, 'kpi-card--danger': card.tone === 'danger' }"
           :data-testid="`kpi-${card.key}`"
           @click="toggleFilter(card)"
         >
@@ -152,10 +171,10 @@ function toggleFilter(card) {
   color: var(--color-text-secondary);
 }
 
-/* 5 across on wide screens, 3 + 2 on tablets, 2 per row on phones. */
+/* 6 across on wide screens, 3 per row on tablets, 2 per row on phones. */
 .kpi-grid {
   display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
+  grid-template-columns: repeat(6, minmax(0, 1fr));
   gap: var(--space-3);
 }
 
@@ -249,30 +268,13 @@ function toggleFilter(card) {
 
 @media (max-width: 1023px) {
   .kpi-grid {
-    grid-template-columns: repeat(6, minmax(0, 1fr));
-  }
-
-  .kpi-card {
-    grid-column: span 2;
-  }
-
-  .kpi-card:nth-child(n + 4) {
-    grid-column: span 3;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
   }
 }
 
 @media (max-width: 640px) {
   .kpi-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-
-  .kpi-card,
-  .kpi-card:nth-child(n + 4) {
-    grid-column: span 1;
-  }
-
-  .kpi-card:last-child {
-    grid-column: 1 / -1;
   }
 
   .kpi-card__value {

@@ -1,6 +1,7 @@
 <script setup>
 import { useId } from 'vue';
 import StatusFilter from './StatusFilter.vue';
+import { DUE_FILTER_ALL, DUE_FILTER_OPTIONS } from '../constants/dueFilters.js';
 import { PRIORITY_TIER_OPTIONS } from '../constants/priorityTiers.js';
 
 /** Search and filter fields for the order list, each with a visible label. */
@@ -23,12 +24,18 @@ defineProps({
     type: String,
     default: 'all',
   },
+  /** The due-date filter: 'all', 'overdue' or 'due_soon'. */
+  due: {
+    type: String,
+    default: DUE_FILTER_ALL,
+  },
 });
 
-const emit = defineEmits(['search', 'statuses', 'priority-tier']);
+const emit = defineEmits(['search', 'statuses', 'priority-tier', 'due']);
 
 const searchId = useId();
 const priorityId = useId();
+const dueId = useId();
 </script>
 
 <template>
@@ -67,13 +74,28 @@ const priorityId = useId();
         </option>
       </select>
     </div>
+
+    <div class="toolbar__field">
+      <label :for="dueId" class="field-label">Due date</label>
+      <select
+        :id="dueId"
+        class="input"
+        :value="due"
+        data-testid="due-filter"
+        @change="emit('due', $event.target.value)"
+      >
+        <option v-for="option in DUE_FILTER_OPTIONS" :key="option.value" :value="option.value">
+          {{ option.label }}
+        </option>
+      </select>
+    </div>
   </div>
 </template>
 
 <style scoped>
 .toolbar {
   display: grid;
-  grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) minmax(0, 1fr);
+  grid-template-columns: minmax(0, 2fr) repeat(3, minmax(0, 1fr));
   gap: var(--space-4);
   padding: var(--space-4);
 }

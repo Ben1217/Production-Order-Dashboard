@@ -60,6 +60,8 @@ describe('Authentication', () => {
       [{ username: TEST_USER.username }, 'password', 'Enter your password.'],
       [{ password: TEST_USER.password }, 'username', 'Enter your username.'],
       [{ username: '   ', password: TEST_USER.password }, 'username', 'Enter your username.'],
+      // PostgreSQL text cannot hold NUL, so it must be refused before the user lookup.
+      [{ username: 'planner\u0000', password: TEST_USER.password }, 'username', 'Username cannot contain a null character.'],
     ])('rejects %j with 400 VALIDATION_ERROR', async (body, path, message) => {
       const { app } = await createTestContext();
 
@@ -214,7 +216,7 @@ describe('Authentication', () => {
 
     it('rejects a token for a user that no longer exists', async () => {
       const { app, db, token } = await createTestContext();
-      db.prepare('DELETE FROM users').run();
+      await db.run('DELETE FROM users');
 
       expectInvalidToken(await getOrdersWith(app, token));
     });

@@ -219,4 +219,101 @@ describe('OrderForm.vue', () => {
     expect(submitButton.attributes('disabled')).toBeDefined();
     expect(wrapper.get('button[type="button"]').attributes('disabled')).toBeDefined();
   });
+
+  describe('editing an existing order', () => {
+    const ORDER = Object.freeze({
+      id: 7,
+      order_number: 'PO-2026-1007',
+      product_name: 'Gear Hub',
+      sku: 'SKU-GEAR',
+      quantity: 120,
+      completed_quantity: 30,
+      workstation: 'Assembly Bay 1',
+      priority_tier: 'high',
+      due_date: '2026-12-10',
+      notes: 'Use jig B',
+      status: 'in_progress',
+    });
+
+    it('takes the heading level of the section it is placed in', () => {
+      mountForm({ order: ORDER, headingLevel: 4 });
+
+      expect(wrapper.find('h2').exists()).toBe(false);
+      const heading = wrapper.get('h4');
+      expect(heading.text()).toBe('Edit order PO-2026-1007');
+      expect(wrapper.get('section').attributes('aria-labelledby')).toBe(heading.attributes('id'));
+    });
+
+    it('starts from the saved order, which it names, and does not offer to change its number', () => {
+      mountForm({ order: ORDER });
+
+      expect(wrapper.get('h2').text()).toBe('Edit order PO-2026-1007');
+      expect(field('product_name').element.value).toBe('Gear Hub');
+      expect(field('quantity').element.value).toBe('120');
+      expect(field('priority_tier').element.value).toBe('high');
+      expect(field('due_date').element.value).toBe('2026-12-10');
+      expect(field('notes').element.value).toBe('Use jig B');
+      expect(wrapper.find('[name="order_number"]').exists()).toBe(false);
+      expect(wrapper.get('button[type="submit"]').text()).toBe('Save changes');
+    });
+
+    it('emits only the fields that changed', async () => {
+      mountForm({ order: ORDER });
+      await field('quantity').setValue('150');
+      await field('notes').setValue('  Use jig C ');
+
+      await submit();
+
+      expect(wrapper.emitted('save')).toEqual([[{ quantity: 150, notes: 'Use jig C' }]]);
+      expect(wrapper.emitted('create')).toBeUndefined();
+    });
+
+    it('says so instead of saving when nothing changed', async () => {
+      mountForm({ order: ORDER });
+
+      await submit();
+
+      expect(wrapper.emitted('save')).toBeUndefined();
+      expect(wrapper.get('[data-testid="form-error"]').text()).toBe('Nothing has changed yet.');
+    });
+
+    it('will not lower the quantity below the units already produced', async () => {
+      mountForm({ order: ORDER });
+      await field('quantity').setValue('20');
+
+      await submit();
+
+      expect(wrapper.emitted('save')).toBeUndefined();
+      expect(errorFor('quantity').text()).toBe('Quantity cannot be less than the 30 units already produced.');
+    });
+
+    it('offers Cancel instead of Clear', async () => {
+      mountForm({ order: ORDER });
+
+      const cancel = wrapper.get('button[type="button"]');
+      expect(cancel.text()).toBe('Cancel');
+      await cancel.trigger('click');
+
+      expect(wrapper.emitted('cancel')).toHaveLength(1);
+    });
+
+    it('shows a rejected save beside the field, or as a form message', async () => {
+      mountForm({ order: ORDER });
+
+      await wrapper.setProps({
+        serverError: { code: 'ORDER_TERMINAL', message: 'Cannot modify order #7 while in terminal status "completed".' },
+      });
+      await flushPromises();
+
+      expect(wrapper.get('[data-testid="form-error"]').text()).toBe(
+        'Cannot modify order #7 while in terminal status "completed".',
+      );
+    });
+
+    it('shows progress while saving', () => {
+      mountForm({ order: ORDER, submitting: true });
+
+      expect(wrapper.get('button[type="submit"]').text()).toBe('Saving...');
+    });
+  });
 });

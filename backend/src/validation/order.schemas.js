@@ -6,6 +6,7 @@ import {
 } from '../domain/statusTransitions.js';
 import { PRIORITY_TIERS, parseIsoDateToUtcMs } from '../domain/priorityScore.js';
 import { DEFAULT_PAGE_SIZE, MAX_PAGE_SIZE } from '../domain/pagination.js';
+import { DUE_FILTERS } from '../domain/dashboard.js';
 
 // ---------------------------------------------------------------------------
 // Field rules shared by the create and update schemas.
@@ -33,11 +34,22 @@ const orderNumberSchema = z
     'Order number must be 3-32 uppercase alphanumeric or hyphen characters.',
   );
 
-const productNameSchema = z
-  .string()
-  .trim()
-  .min(2, 'Product name must be at least 2 characters.')
-  .max(120, 'Product name must be at most 120 characters.');
+/**
+ * PostgreSQL text cannot hold the NUL character (U+0000), so text that reaches SQL refuses it
+ * here, giving the same 400 on both databases instead of a database error.
+ */
+function withoutNul(textSchema, label) {
+  return textSchema.refine((val) => !val.includes('\u0000'), `${label} cannot contain a null character.`);
+}
+
+const productNameSchema = withoutNul(
+  z
+    .string()
+    .trim()
+    .min(2, 'Product name must be at least 2 characters.')
+    .max(120, 'Product name must be at most 120 characters.'),
+  'Product name',
+);
 
 /**
  * SKU and workstation are optional: the brief's order only needs a product, a quantity and a
@@ -45,14 +57,17 @@ const productNameSchema = z
  * meet the length rule.
  */
 function optionalTextSchema({ label, minLength, maxLength }) {
-  return z
-    .string()
-    .trim()
-    .max(maxLength, `${label} must be at most ${maxLength} characters.`)
-    .refine(
-      (val) => val === '' || val.length >= minLength,
-      `${label} must be at least ${minLength} characters.`,
-    );
+  return withoutNul(
+    z
+      .string()
+      .trim()
+      .max(maxLength, `${label} must be at most ${maxLength} characters.`)
+      .refine(
+        (val) => val === '' || val.length >= minLength,
+        `${label} must be at least ${minLength} characters.`,
+      ),
+    label,
+  );
 }
 
 const skuSchema = optionalTextSchema({ label: 'SKU', minLength: 2, maxLength: 40 }).transform((val) =>
@@ -82,13 +97,25 @@ const quantitySchema = fromDigits(
     .max(1_000_000, 'Quantity cannot exceed 1,000,000.'),
 );
 
+const COMPLETED_QUANTITY_MESSAGE = 'Produced quantity must be a whole number.';
+
+// Units made so far. Whether it fits the order (at most its quantity, and only once the
+// order is started) depends on the stored order, so the service checks that part.
+const completedQuantitySchema = fromDigits(
+  z
+    .number({ invalid_type_error: COMPLETED_QUANTITY_MESSAGE })
+    .int(COMPLETED_QUANTITY_MESSAGE)
+    .min(0, 'Produced quantity cannot be negative.')
+    .max(1_000_000, 'Produced quantity cannot exceed 1,000,000.'),
+);
+
 const workstationSchema = optionalTextSchema({ label: 'Workstation', minLength: 2, maxLength: 80 });
 
 const priorityTierSchema = z.enum(PRIORITY_TIERS, {
   errorMap: () => ({ message: `Priority tier must be one of: ${PRIORITY_TIERS.join(', ')}.` }),
 });
 
-const notesSchema = z.string().trim().max(500, 'Notes must be at most 500 characters.');
+const notesSchema = withoutNul(z.string().trim().max(500, 'Notes must be at most 500 characters.'), 'Notes');
 
 function blankToUndefined(val) {
   return typeof val === 'string' && val.trim() === '' ? undefined : val;
@@ -99,6 +126,8 @@ function blankToUndefined(val) {
 // ---------------------------------------------------------------------------
 
 const ORDER_ID_MESSAGE = 'Order ID must be a positive integer.';
+/** The largest id an order can have: PostgreSQL's INTEGER, the type of the id column there. */
+const MAX_ORDER_ID = 2_147_483_647;
 
 export const orderIdParamSchema = z.object({
   id: fromDigits(
@@ -106,7 +135,7 @@ export const orderIdParamSchema = z.object({
       .number({ invalid_type_error: ORDER_ID_MESSAGE, required_error: ORDER_ID_MESSAGE })
       .int(ORDER_ID_MESSAGE)
       .positive(ORDER_ID_MESSAGE)
-      .max(Number.MAX_SAFE_INTEGER, ORDER_ID_MESSAGE),
+      .max(MAX_ORDER_ID, ORDER_ID_MESSAGE),
   ),
 });
 
@@ -138,6 +167,7 @@ export const updateOrderSchema = z
     product_name: productNameSchema.optional(),
     sku: skuSchema.optional(),
     quantity: quantitySchema.optional(),
+    completed_quantity: completedQuantitySchema.optional(),
     workstation: workstationSchema.optional(),
     priority_tier: priorityTierSchema.optional(),
     due_date: isoDateString.optional(),
@@ -202,8 +232,10 @@ const PAGE_SIZE_MESSAGE = `Page size must be a whole number from 1 to ${MAX_PAGE
 export const listOrdersQuerySchema = z.object({
   status: statusFilterSchema,
   priority_tier: z.enum(['all', ...PRIORITY_TIERS]).optional().default('all'),
-  workstation: z.string().trim().max(80).optional(),
-  search: z.string().trim().max(100).optional(),
+  // Due-date window: overdue, or due within DUE_SOON_DAYS (see src/domain/dashboard.js).
+  due: z.enum(DUE_FILTERS).optional().default('all'),
+  workstation: withoutNul(z.string().trim().max(80), 'Workstation').optional(),
+  search: withoutNul(z.string().trim().max(100), 'Search').optional(),
   sortBy: z
     .enum(['priority_score', 'due_date', 'created_at', 'quantity', 'order_number'])
     .optional()

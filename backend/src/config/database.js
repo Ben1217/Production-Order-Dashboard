@@ -1,17 +1,38 @@
-import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { DatabaseSync } from 'node:sqlite';
+import { migrate } from '../db/migrations.js';
+import { openPostgresClient } from '../db/postgresClient.js';
+import { openSqliteClient } from '../db/sqliteClient.js';
 
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = path.dirname(__filename);
-const BACKEND_ROOT = path.resolve(__dirname, '../..');
-const SCHEMA_PATH = path.resolve(__dirname, '../db/schema.sql');
+const BACKEND_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
+export const DEFAULT_DB_PATH = './data/production-orders.db';
 
 /**
- * Resolves the target SQLite database path relative to the backend root.
+ * The SQL client the repositories use. Both databases provide the same methods, and SQL
+ * uses `?` placeholders for both (the PostgreSQL client numbers them):
+ *
+ *   dialect            'sqlite' | 'postgres'
+ *   all(sql, params)   every matching row, as plain objects
+ *   get(sql, params)   the first row, or null
+ *   run(sql, params)   { changes }: how many rows the statement changed
+ *   exec(sql)          one or more statements without parameters
+ *   transaction(fn)    calls fn(tx), where tx has the same methods; commits when fn resolves,
+ *                      rolls back when it throws, and returns what fn returned
+ *   close()
+ *
+ * @typedef {{
+ *   dialect: 'sqlite' | 'postgres',
+ *   all: (sql: string, params?: unknown[]) => Promise<object[]>,
+ *   get: (sql: string, params?: unknown[]) => Promise<object | null>,
+ *   run: (sql: string, params?: unknown[]) => Promise<{ changes: number }>,
+ *   exec: (sql: string) => Promise<void>,
+ *   transaction: <T>(fn: (tx: SqlClient) => Promise<T>) => Promise<T>,
+ *   close: () => Promise<void>,
+ * }} SqlClient
  */
-export function resolveDbPath(dbPath = process.env.DB_PATH || './data/production-orders.db') {
+
+/** Resolves the SQLite database path relative to the backend folder. */
+export function resolveDbPath(dbPath = process.env.DB_PATH || DEFAULT_DB_PATH) {
   if (dbPath === ':memory:') {
     return ':memory:';
   }
@@ -19,25 +40,19 @@ export function resolveDbPath(dbPath = process.env.DB_PATH || './data/production
 }
 
 /**
- * Opens a node:sqlite DatabaseSync connection, configures pragmas,
- * and applies schema.sql idempotently.
+ * Opens PostgreSQL when `databaseUrl` is set (production), otherwise the SQLite file at
+ * `dbPath` (local development), and applies any pending migrations, keeping existing rows.
+ *
+ * @param {{ databaseUrl?: string | null, dbPath?: string }} [options]
+ * @returns {Promise<SqlClient>}
  */
-export function createDatabase(dbPath) {
-  const resolvedPath = resolveDbPath(dbPath);
-
-  if (resolvedPath !== ':memory:') {
-    fs.mkdirSync(path.dirname(resolvedPath), { recursive: true });
+export async function openDatabase({ databaseUrl = null, dbPath } = {}) {
+  const db = databaseUrl ? await openPostgresClient(databaseUrl) : openSqliteClient(resolveDbPath(dbPath));
+  try {
+    await migrate(db);
+  } catch (error) {
+    await db.close();
+    throw error;
   }
-
-  const db = new DatabaseSync(resolvedPath);
-  if (resolvedPath !== ':memory:') {
-    db.exec('PRAGMA journal_mode = WAL;');
-  }
-  db.exec('PRAGMA foreign_keys = ON;');
-  db.exec('PRAGMA busy_timeout = 5000;');
-
-  const schemaSql = fs.readFileSync(SCHEMA_PATH, 'utf8');
-  db.exec(schemaSql);
-
   return db;
 }

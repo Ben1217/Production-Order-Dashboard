@@ -58,14 +58,41 @@ function validateOptionalText(label, value, limits) {
   return String(value ?? '').trim() === '' ? null : validateText(label, value, limits);
 }
 
-function validateQuantity(value) {
-  if (value === '' || value === null || value === undefined) return 'Quantity is required.';
+function isBlank(value) {
+  return value === '' || value === null || value === undefined;
+}
+
+/** @param {number} producedQuantity units already made; the quantity cannot go below them */
+function validateQuantity(value, producedQuantity = 0) {
+  if (isBlank(value)) return 'Quantity is required.';
 
   const quantity = Number(value);
   if (!Number.isInteger(quantity)) return 'Quantity must be a whole number.';
   if (quantity < RULES.quantity.min) return `Quantity must be at least ${RULES.quantity.min}.`;
   if (quantity > RULES.quantity.max) {
     return `Quantity cannot exceed ${numberFormat.format(RULES.quantity.max)}.`;
+  }
+  if (quantity < producedQuantity) {
+    return `Quantity cannot be less than the ${numberFormat.format(producedQuantity)} units already produced.`;
+  }
+  return null;
+}
+
+/**
+ * Checks a produced-units count against the order's planned quantity, as the API does.
+ *
+ * @param {unknown} value the count entered
+ * @param {number} plannedQuantity the order's quantity
+ * @returns {string | null} the problem, or null when the count is valid
+ */
+export function validateProducedQuantity(value, plannedQuantity) {
+  if (isBlank(value)) return 'Enter the number of units produced so far.';
+
+  const produced = Number(value);
+  if (!Number.isInteger(produced)) return 'Produced quantity must be a whole number.';
+  if (produced < 0) return 'Produced quantity cannot be negative.';
+  if (produced > plannedQuantity) {
+    return `Produced quantity cannot exceed the planned quantity of ${numberFormat.format(plannedQuantity)}.`;
   }
   return null;
 }
@@ -91,14 +118,16 @@ function validateNotes(value) {
  * Past due dates are allowed (late orders can be back-entered); the form warns instead.
  *
  * @param {Record<string, unknown>} form
+ * @param {{ minQuantity?: number }} [options] when editing, the units already produced:
+ *   the quantity cannot be lowered below them.
  * @returns {Record<string, string>} field -> message; empty when the form is valid.
  */
-export function validateOrderForm(form) {
+export function validateOrderForm(form, { minQuantity = 0 } = {}) {
   const checks = {
     product_name: validateText('Product name', form.product_name, RULES.productName),
     sku: validateOptionalText('SKU', form.sku, RULES.sku),
     order_number: validateOrderNumber(form.order_number),
-    quantity: validateQuantity(form.quantity),
+    quantity: validateQuantity(form.quantity, minQuantity),
     workstation: validateOptionalText('Workstation', form.workstation, RULES.workstation),
     priority_tier: PRIORITY_TIER_VALUES.includes(form.priority_tier) ? null : 'Choose a priority tier.',
     due_date: validateDueDate(form.due_date),
@@ -123,17 +152,36 @@ export function buildOrderPayload(form) {
     notes: form.notes.trim(),
   };
 
-  const orderNumber = form.order_number.trim().toUpperCase();
+  const orderNumber = String(form.order_number ?? '').trim().toUpperCase();
   return orderNumber ? { ...payload, order_number: orderNumber } : payload;
+}
+
+/**
+ * The edits to send for an existing order: the fields whose cleaned-up value differs from
+ * the saved order. The order number cannot be changed, so it is never included.
+ *
+ * @param {Record<string, unknown>} form a valid edit form
+ * @param {Record<string, unknown>} original the order as loaded
+ * @returns {Record<string, unknown>} only the changed fields; empty when nothing changed
+ */
+export function buildOrderChanges(form, original) {
+  const { order_number: _orderNumber, ...edited } = buildOrderPayload(form);
+  return Object.fromEntries(Object.entries(edited).filter(([field, value]) => value !== original[field]));
 }
 
 /**
  * Splits an API error into messages shown beside fields and one form-level message.
  *
  * @param {{ code?: string, message?: string, details?: unknown } | null} error
+ * @param {{ fields?: readonly string[], fallbackMessage?: string }} [options] the form's
+ *   fields (messages for other paths become the form-level message) and the message used
+ *   when the server sent none.
  * @returns {{ fieldErrors: Record<string, string>, formError: string | null }}
  */
-export function mapServerErrorToFields(error) {
+export function mapServerErrorToFields(
+  error,
+  { fields = ORDER_FORM_FIELDS, fallbackMessage = 'The order could not be created.' } = {},
+) {
   if (!error) {
     return { fieldErrors: {}, formError: null };
   }
@@ -143,9 +191,9 @@ export function mapServerErrorToFields(error) {
   }
 
   const details = error.code === 'VALIDATION_ERROR' && Array.isArray(error.details) ? error.details : [];
-  const fieldDetails = details.filter((detail) => ORDER_FORM_FIELDS.includes(detail.path));
+  const fieldDetails = details.filter((detail) => fields.includes(detail.path));
   const otherMessages = details
-    .filter((detail) => !ORDER_FORM_FIELDS.includes(detail.path))
+    .filter((detail) => !fields.includes(detail.path))
     .map((detail) => detail.message);
 
   // First message per field wins, matching the order the server reported them.
@@ -159,5 +207,5 @@ export function mapServerErrorToFields(error) {
   if (fieldDetails.length > 0) {
     return { fieldErrors, formError: null };
   }
-  return { fieldErrors, formError: error.message || 'The order could not be created.' };
+  return { fieldErrors, formError: error.message || fallbackMessage };
 }

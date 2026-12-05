@@ -1,8 +1,8 @@
 import request from 'supertest';
-import { createDatabase } from '../../src/config/database.js';
 import { createApp } from '../../src/app.js';
 import { createUsersRepository } from '../../src/repositories/users.repository.js';
 import { createAuthService } from '../../src/services/auth.service.js';
+import { createTestDatabase } from './testDatabase.js';
 
 export const TEST_JWT_SECRET = 'test-only-signing-secret-of-at-least-32-chars';
 export const TEST_USER = Object.freeze({ username: 'planner', password: 'correct-horse-battery' });
@@ -20,11 +20,12 @@ export function createTestAuthService(db, { nowFn = () => new Date(), tokenTtlSe
 }
 
 /**
- * An app on a fresh in-memory database with one user (TEST_USER), a valid token for that
- * user, and `api`: a Supertest agent that sends the token with every request.
+ * An app on a fresh, empty database of the dialect under test (see testDatabase.js) with one
+ * user (TEST_USER), a valid token for that user, and `api`: a Supertest agent that sends the
+ * token with every request.
  */
 export async function createTestContext({ nowFn = () => new Date(), tokenTtlSeconds, appOptions = {} } = {}) {
-  const db = createDatabase(':memory:');
+  const db = await createTestDatabase();
   const authService = createTestAuthService(db, { nowFn, tokenTtlSeconds });
   await authService.ensureUser(TEST_USER);
 

@@ -1,10 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { createDatabase } from '../src/config/database.js';
-import { createOrdersRepository } from '../src/repositories/orders.repository.js';
 import { createOrdersService } from '../src/services/orders.service.js';
 import { calculatePriorityDetails } from '../src/domain/priorityScore.js';
 import { InvalidTransitionError } from '../src/domain/statusTransitions.js';
 import { ConflictError, NotFoundError } from '../src/middleware/errorHandler.js';
+import { TEST_DIALECT, createTestDatabase } from './helpers/testDatabase.js';
 
 const FIXED_NOW = new Date('2026-12-02T10:00:00.000Z');
 
@@ -24,26 +23,21 @@ function sortedIds(orders) {
   return orders.map((order) => order.id).sort((a, b) => a - b);
 }
 
-describe('Orders Service & Domain Rules', () => {
+describe(`Orders Service & Domain Rules (${TEST_DIALECT})`, () => {
   let db;
-  let repository;
   let service;
 
-  beforeEach(() => {
-    db = createDatabase(':memory:');
-    repository = createOrdersRepository(db);
-    service = createOrdersService({
-      ordersRepository: repository,
-      nowFn: () => FIXED_NOW,
-    });
+  beforeEach(async () => {
+    db = await createTestDatabase();
+    service = createOrdersService({ db, nowFn: () => FIXED_NOW });
   });
 
-  afterEach(() => {
-    db.close();
+  afterEach(async () => {
+    await db.close();
   });
 
-  it('auto-generates unique order numbers and rejects duplicate explicit numbers', () => {
-    const first = service.createOrder({
+  it('auto-generates unique order numbers and rejects duplicate explicit numbers', async () => {
+    const first = await service.createOrder({
       product_name: 'CNC Bracket',
       sku: 'SKU-100',
       quantity: 25,
@@ -57,7 +51,7 @@ describe('Orders Service & Domain Rules', () => {
     expect(first.status).toBe('pending');
     expect(first.allowed_transitions).toEqual(['in_progress', 'on_hold', 'cancelled']);
 
-    const explicit = service.createOrder({
+    const explicit = await service.createOrder({
       order_number: 'PO-CUSTOM-900',
       product_name: 'Servo Shaft',
       sku: 'SKU-200',
@@ -70,7 +64,7 @@ describe('Orders Service & Domain Rules', () => {
 
     expect(explicit.order_number).toBe('PO-CUSTOM-900');
 
-    expect(() =>
+    await expect(
       service.createOrder({
         order_number: 'PO-CUSTOM-900',
         product_name: 'Duplicate',
@@ -81,11 +75,19 @@ describe('Orders Service & Domain Rules', () => {
         due_date: '2026-12-10',
         notes: '',
       }),
-    ).toThrow(ConflictError);
+    ).rejects.toThrow(ConflictError);
   });
 
-  it('computes deterministic priority scores and ranks urgent overdue orders first', () => {
-    const lowFuture = service.createOrder({
+  it('gives orders created at the same moment different generated numbers', async () => {
+    const created = await Promise.all(
+      Array.from({ length: 5 }, (_, index) => service.createOrder(buildOrderPayload({ sku: `SKU-PAR-${index}` }))),
+    );
+
+    expect(new Set(created.map((order) => order.order_number)).size).toBe(5);
+  });
+
+  it('computes deterministic priority scores and ranks urgent overdue orders first', async () => {
+    const lowFuture = await service.createOrder({
       order_number: 'PO-LOW-1',
       product_name: 'Enclosure Lid',
       sku: 'SKU-LOW',
@@ -95,7 +97,7 @@ describe('Orders Service & Domain Rules', () => {
       due_date: '2026-12-20',
     });
 
-    const urgentOverdue = service.createOrder({
+    await service.createOrder({
       order_number: 'PO-URG-1',
       product_name: 'Motor Housing',
       sku: 'SKU-URG',
@@ -105,7 +107,7 @@ describe('Orders Service & Domain Rules', () => {
       due_date: '2026-12-01',
     });
 
-    const { orders, summary } = service.listOrders({ status: 'all', priority_tier: 'all' });
+    const { orders, summary } = await service.listOrders({ status: 'all', priority_tier: 'all' });
 
     expect(orders[0].order_number).toBe('PO-URG-1');
     expect(orders[0].is_overdue).toBe(true);
@@ -141,8 +143,8 @@ describe('Orders Service & Domain Rules', () => {
     });
   });
 
-  it('enforces valid status transitions and tracks started_at / completed_at timestamps', () => {
-    const order = service.createOrder({
+  it('enforces valid status transitions and tracks started_at / completed_at timestamps', async () => {
+    const order = await service.createOrder({
       product_name: 'Manifold Block',
       sku: 'SKU-MAN-10',
       quantity: 15,
@@ -152,84 +154,84 @@ describe('Orders Service & Domain Rules', () => {
     });
 
     // Cannot skip straight from pending to completed
-    expect(() => service.transitionOrderStatus(order.id, 'completed')).toThrow(
+    await expect(service.transitionOrderStatus(order.id, 'completed')).rejects.toThrow(
       InvalidTransitionError,
     );
 
-    const started = service.transitionOrderStatus(order.id, 'in_progress');
+    const started = await service.transitionOrderStatus(order.id, 'in_progress');
     expect(started.status).toBe('in_progress');
     expect(started.started_at).toBe(FIXED_NOW.toISOString());
     expect(started.completed_at).toBeNull();
 
-    const paused = service.transitionOrderStatus(order.id, 'on_hold');
+    const paused = await service.transitionOrderStatus(order.id, 'on_hold');
     expect(paused.status).toBe('on_hold');
     expect(paused.started_at).toBe(FIXED_NOW.toISOString());
 
-    const resumed = service.transitionOrderStatus(order.id, 'in_progress');
+    const resumed = await service.transitionOrderStatus(order.id, 'in_progress');
     expect(resumed.status).toBe('in_progress');
     expect(resumed.started_at).toBe(FIXED_NOW.toISOString());
 
-    const completed = service.transitionOrderStatus(order.id, 'completed');
+    const completed = await service.transitionOrderStatus(order.id, 'completed');
     expect(completed.status).toBe('completed');
     expect(completed.completed_at).toBe(FIXED_NOW.toISOString());
     expect(completed.priority_score).toBe(0);
     expect(completed.allowed_transitions).toEqual([]);
 
     // Terminal orders cannot transition further or be edited
-    expect(() => service.transitionOrderStatus(order.id, 'in_progress')).toThrow(
+    await expect(service.transitionOrderStatus(order.id, 'in_progress')).rejects.toThrow(
       InvalidTransitionError,
     );
-    expect(() => service.updateOrder(order.id, { quantity: 99 })).toThrow(ConflictError);
+    await expect(service.updateOrder(order.id, { quantity: 99 })).rejects.toThrow(ConflictError);
   });
 
-  it('skips auto-generated order numbers that are already taken', () => {
+  it('skips auto-generated order numbers that are already taken', async () => {
     // The first row gets id 1, so the next generated candidate is PO-2026-1002 - already used here.
-    service.createOrder(buildOrderPayload({ order_number: 'PO-2026-1002' }));
+    await service.createOrder(buildOrderPayload({ order_number: 'PO-2026-1002' }));
 
-    const generated = service.createOrder(buildOrderPayload());
+    const generated = await service.createOrder(buildOrderPayload());
 
     expect(generated.order_number).toBe('PO-2026-1003');
   });
 
-  it('stores explicit order numbers in uppercase', () => {
-    const created = service.createOrder(buildOrderPayload({ order_number: 'po-mixed-7' }));
+  it('stores explicit order numbers in uppercase', async () => {
+    const created = await service.createOrder(buildOrderPayload({ order_number: 'po-mixed-7' }));
 
     expect(created.order_number).toBe('PO-MIXED-7');
   });
 
-  it('throws NotFoundError when accessing or deleting non-existent orders', () => {
-    expect(() => service.getOrderById(999)).toThrow(NotFoundError);
-    expect(() => service.deleteOrder(999)).toThrow(NotFoundError);
+  it('throws NotFoundError when accessing or deleting non-existent orders', async () => {
+    await expect(service.getOrderById(999)).rejects.toThrow(NotFoundError);
+    await expect(service.deleteOrder(999)).rejects.toThrow(NotFoundError);
   });
 
-  it('filters listOrders by a single status string or a list of statuses', () => {
-    const pending = service.createOrder(buildOrderPayload({ order_number: 'PO-PEND-1' }));
-    const held = service.createOrder(buildOrderPayload({ order_number: 'PO-HOLD-1' }));
-    const active = service.createOrder(buildOrderPayload({ order_number: 'PO-PROG-1' }));
-    service.transitionOrderStatus(held.id, 'on_hold');
-    service.transitionOrderStatus(active.id, 'in_progress');
+  it('filters listOrders by a single status string or a list of statuses', async () => {
+    const pending = await service.createOrder(buildOrderPayload({ order_number: 'PO-PEND-1' }));
+    const held = await service.createOrder(buildOrderPayload({ order_number: 'PO-HOLD-1' }));
+    const active = await service.createOrder(buildOrderPayload({ order_number: 'PO-PROG-1' }));
+    await service.transitionOrderStatus(held.id, 'on_hold');
+    await service.transitionOrderStatus(active.id, 'in_progress');
 
-    const single = service.listOrders({ status: 'on_hold' });
+    const single = await service.listOrders({ status: 'on_hold' });
     expect(sortedIds(single.orders)).toEqual([held.id]);
 
-    const multiple = service.listOrders({ status: ['pending', 'on_hold'] });
+    const multiple = await service.listOrders({ status: ['pending', 'on_hold'] });
     expect(sortedIds(multiple.orders)).toEqual(sortedIds([pending, held]));
     expect(multiple.summary.filteredTotal).toBe(2);
     expect(multiple.summary.total).toBe(3);
 
-    const unfiltered = service.listOrders({ status: [] });
+    const unfiltered = await service.listOrders({ status: [] });
     expect(unfiltered.orders).toHaveLength(3);
   });
 
-  it('reuses the matching rows for the summary only when no filter is applied', () => {
-    service.createOrder(buildOrderPayload());
-    const findAllSpy = vi.spyOn(repository, 'findAll');
+  it('reuses the matching rows for the summary only when no filter is applied', async () => {
+    await service.createOrder(buildOrderPayload());
+    const queryAllSpy = vi.spyOn(db, 'all');
 
-    service.listOrders({ status: [], priority_tier: 'all' });
-    expect(findAllSpy).toHaveBeenCalledTimes(1);
+    await service.listOrders({ status: [], priority_tier: 'all' });
+    expect(queryAllSpy).toHaveBeenCalledTimes(1);
 
-    findAllSpy.mockClear();
-    service.listOrders({ status: ['pending'], priority_tier: 'all' });
-    expect(findAllSpy).toHaveBeenCalledTimes(2);
+    queryAllSpy.mockClear();
+    await service.listOrders({ status: ['pending'], priority_tier: 'all' });
+    expect(queryAllSpy).toHaveBeenCalledTimes(2);
   });
 });

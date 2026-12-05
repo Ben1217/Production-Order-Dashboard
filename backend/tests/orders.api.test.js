@@ -5,10 +5,10 @@ import { createOrdersRepository } from '../src/repositories/orders.repository.js
 const FIXED_NOW = new Date('2026-12-02T10:00:00.000Z');
 
 /** Inserts `count` pending orders directly, numbered PO-PAGE-1..count. */
-function insertOrders(db, count) {
+async function insertOrders(db, count) {
   const repository = createOrdersRepository(db);
   for (let i = 1; i <= count; i += 1) {
-    repository.create({
+    await repository.create({
       order_number: `PO-PAGE-${i}`,
       product_name: `Bulk Part ${i}`,
       sku: `SKU-PAGE-${i}`,
@@ -56,8 +56,8 @@ describe('Production Orders HTTP API', () => {
     ({ db, api } = await createTestContext({ nowFn: () => FIXED_NOW }));
   });
 
-  afterEach(() => {
-    db.close();
+  afterEach(async () => {
+    await db.close();
   });
 
   it('responds to GET /api/health', async () => {
@@ -379,7 +379,7 @@ describe('Production Orders HTTP API', () => {
 
   describe('GET /api/orders pagination', () => {
     it('returns the first page of 25 orders with pagination metadata by default', async () => {
-      insertOrders(db, 30);
+      await insertOrders(db, 30);
 
       const res = await api.get('/api/orders');
 
@@ -390,7 +390,7 @@ describe('Production Orders HTTP API', () => {
     });
 
     it('returns consecutive, non-overlapping pages that cover every order once', async () => {
-      insertOrders(db, 30);
+      await insertOrders(db, 30);
 
       const first = await api.get('/api/orders?page=1&pageSize=25&sortBy=quantity');
       const second = await api.get('/api/orders?page=2&pageSize=25&sortBy=quantity');
@@ -405,7 +405,7 @@ describe('Production Orders HTTP API', () => {
     });
 
     it('honours a custom page size', async () => {
-      insertOrders(db, 30);
+      await insertOrders(db, 30);
 
       const res = await api.get('/api/orders?page=3&pageSize=10');
 
@@ -414,7 +414,7 @@ describe('Production Orders HTTP API', () => {
     });
 
     it('clamps a page past the end to the last page', async () => {
-      insertOrders(db, 30);
+      await insertOrders(db, 30);
 
       const res = await api.get('/api/orders?page=99');
 
@@ -424,7 +424,7 @@ describe('Production Orders HTTP API', () => {
     });
 
     it('paginates the filtered result set, not the whole board', async () => {
-      insertOrders(db, 30);
+      await insertOrders(db, 30);
       const target = await createOrderViaApi(api, { order_number: 'PO-SPECIAL-1' });
       await transitionViaApi(api, target.id, ['on_hold']);
 

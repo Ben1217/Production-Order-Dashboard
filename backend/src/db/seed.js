@@ -2,9 +2,47 @@ import 'dotenv/config';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
-import { createDatabase } from '../config/database.js';
+import { openDatabase } from '../config/database.js';
 
 export const MAX_BULK_ORDERS = 100_000;
+/** Rows per INSERT: 500 x 11 columns stays far below both databases' parameter limits. */
+const INSERT_BATCH_SIZE = 500;
+const SEED_COLUMNS = Object.freeze([
+  'order_number',
+  'product_name',
+  'sku',
+  'quantity',
+  'workstation',
+  'priority_tier',
+  'status',
+  'due_date',
+  'notes',
+  'started_at',
+  'completed_at',
+  'completed_quantity',
+]);
+
+/** Share of the planned units already made by the sample orders that are running. */
+const SAMPLE_PROGRESS_PERCENTS = Object.freeze([35, 60, 80]);
+
+/**
+ * Gives sample orders believable progress: finished runs made every unit, running ones
+ * part of them, paused ones a quarter, and orders not started none.
+ */
+function withSampleProgress(orders) {
+  return orders.map((order, index) => {
+    let completedQuantity = 0;
+    if (order.status === 'completed') {
+      completedQuantity = order.quantity;
+    } else if (order.status === 'in_progress') {
+      const percent = SAMPLE_PROGRESS_PERCENTS[index % SAMPLE_PROGRESS_PERCENTS.length];
+      completedQuantity = Math.floor((order.quantity * percent) / 100);
+    } else if (order.status === 'on_hold') {
+      completedQuantity = Math.floor(order.quantity / 4);
+    }
+    return { ...order, completed_quantity: completedQuantity };
+  });
+}
 
 function isoDateOffset(daysFromToday, baseDate = new Date()) {
   const d = new Date(Date.UTC(
@@ -20,7 +58,7 @@ function isoTimestampOffset(hoursFromNow, baseDate = new Date()) {
 }
 
 export function buildSeedOrders(referenceDate = new Date()) {
-  return [
+  return withSampleProgress([
     {
       order_number: 'PO-2026-1001',
       product_name: 'CNC Aluminum Motor Housing',
@@ -138,7 +176,7 @@ export function buildSeedOrders(referenceDate = new Date()) {
       started_at: null,
       completed_at: null,
     },
-  ];
+  ]);
 }
 
 const BULK_PRODUCTS = Object.freeze([
@@ -186,7 +224,7 @@ const STARTED_STATUSES = new Set(['in_progress', 'on_hold', 'completed']);
  * @param {Date} [referenceDate]
  */
 export function buildBulkOrders(count, referenceDate = new Date()) {
-  return Array.from({ length: count }, (_, index) => {
+  return withSampleProgress(Array.from({ length: count }, (_, index) => {
     const product = BULK_PRODUCTS[index % BULK_PRODUCTS.length];
     const status = BULK_STATUSES[index % BULK_STATUSES.length];
 
@@ -205,7 +243,19 @@ export function buildBulkOrders(count, referenceDate = new Date()) {
         : null,
       completed_at: status === 'completed' ? isoTimestampOffset(-(index % 24), referenceDate) : null,
     };
-  });
+  }));
+}
+
+/** Inserts `rows`, skipping any whose order number already exists; returns how many were inserted. */
+async function insertOrderBatch(tx, rows) {
+  const rowPlaceholders = `(${SEED_COLUMNS.map(() => '?').join(', ')})`;
+  const { changes } = await tx.run(
+    `INSERT INTO production_orders (${SEED_COLUMNS.join(', ')})
+     VALUES ${rows.map(() => rowPlaceholders).join(', ')}
+     ON CONFLICT (order_number) DO NOTHING`,
+    rows.flatMap((row) => SEED_COLUMNS.map((column) => row[column])),
+  );
+  return changes;
 }
 
 /**
@@ -213,63 +263,35 @@ export function buildBulkOrders(count, referenceDate = new Date()) {
  * Skips when orders already exist unless `reset` is set; a reset is part of the same
  * transaction, so a failed seed never leaves the table empty.
  *
- * @param {import('node:sqlite').DatabaseSync} db
+ * @param {import('../config/database.js').SqlClient} db
  * @param {{ reset?: boolean, referenceDate?: Date, count?: number }} [options]
+ * @returns {Promise<{ inserted: number, skipped: boolean }>}
  */
-export function seedOrders(db, { reset = false, referenceDate = new Date(), count } = {}) {
-  const countRow = db.prepare('SELECT COUNT(*) AS count FROM production_orders').get();
-  if (!reset && Number(countRow.count) > 0) {
-    return { inserted: 0, skipped: true };
-  }
-
-  const insertStmt = db.prepare(`
-    INSERT OR IGNORE INTO production_orders (
-      order_number,
-      product_name,
-      sku,
-      quantity,
-      workstation,
-      priority_tier,
-      status,
-      due_date,
-      notes,
-      started_at,
-      completed_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-  `);
-
-  const rows =
-    count === undefined ? buildSeedOrders(referenceDate) : buildBulkOrders(count, referenceDate);
-  let inserted = 0;
-
-  db.exec('BEGIN;');
-  try {
+export async function seedOrders(db, { reset = false, referenceDate = new Date(), count } = {}) {
+  return db.transaction(async (tx) => {
+    const countRow = await tx.get('SELECT COUNT(*) AS count FROM production_orders');
+    if (!reset && Number(countRow.count) > 0) {
+      return { inserted: 0, skipped: true };
+    }
     if (reset) {
-      db.exec('DELETE FROM production_orders;');
+      await tx.run('DELETE FROM production_orders');
     }
-    for (const row of rows) {
-      const result = insertStmt.run(
-        row.order_number,
-        row.product_name,
-        row.sku,
-        row.quantity,
-        row.workstation,
-        row.priority_tier,
-        row.status,
-        row.due_date,
-        row.notes,
-        row.started_at,
-        row.completed_at,
-      );
-      inserted += Number(result.changes);
-    }
-    db.exec('COMMIT;');
-  } catch (err) {
-    db.exec('ROLLBACK;');
-    throw err;
-  }
 
-  return { inserted, skipped: false };
+    const rows =
+      count === undefined ? buildSeedOrders(referenceDate) : buildBulkOrders(count, referenceDate);
+    let inserted = 0;
+    for (let start = 0; start < rows.length; start += INSERT_BATCH_SIZE) {
+      inserted += await insertOrderBatch(tx, rows.slice(start, start + INSERT_BATCH_SIZE));
+    }
+    // Each new sample order starts its history with a "created" entry at its creation time.
+    await tx.run(
+      `INSERT INTO order_activity (order_id, event_type, actor, details, created_at)
+       SELECT id, 'created', 'system', '{"source":"sample data"}', created_at FROM production_orders
+       WHERE NOT EXISTS (SELECT 1 FROM order_activity WHERE order_activity.order_id = production_orders.id)
+       ORDER BY id`,
+    );
+    return { inserted, skipped: false };
+  });
 }
 
 /**
@@ -301,7 +323,8 @@ export function parseSeedArgs(argv) {
   return { reset: values.reset, count };
 }
 
-function runCli() {
+/** Seeds the database the API uses: PostgreSQL when DATABASE_URL is set, otherwise SQLite at DB_PATH. */
+async function runCli() {
   let options;
   try {
     options = parseSeedArgs(process.argv.slice(2));
@@ -311,16 +334,19 @@ function runCli() {
     return;
   }
 
-  const db = createDatabase(process.env.DB_PATH);
+  const db = await openDatabase({
+    databaseUrl: process.env.DATABASE_URL?.trim() || null,
+    dbPath: process.env.DB_PATH,
+  });
   try {
-    const result = seedOrders(db, options);
+    const result = await seedOrders(db, options);
     if (result.skipped) {
       console.log('Database already contains orders; skipping seed (pass --reset to reseed).');
     } else {
       console.log(`Seeded ${result.inserted} production orders.`);
     }
   } finally {
-    db.close();
+    await db.close();
   }
 }
 
@@ -328,5 +354,8 @@ const isDirectExecution =
   process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === import.meta.url;
 
 if (isDirectExecution) {
-  runCli();
+  runCli().catch((err) => {
+    console.error(`Seeding failed: ${err.message}`);
+    process.exitCode = 1;
+  });
 }

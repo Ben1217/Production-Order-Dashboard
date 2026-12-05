@@ -53,4 +53,30 @@ describe('OrderToolbar.vue', () => {
     const options = wrapper.findAll('[data-testid="priority-filter"] option').map((option) => option.text());
     expect(options).toEqual(['All', 'Urgent', 'High', 'Normal', 'Low']);
   });
+
+  describe('due-date filter', () => {
+    function dueSelect() {
+      return wrapper.get('[data-testid="due-filter"]');
+    }
+
+    it('has a visible label and offers any date, overdue, or due within 7 days', () => {
+      mountToolbar();
+
+      expect(labelFor(dueSelect())).toBe('Due date');
+      expect(dueSelect().findAll('option').map((option) => [option.element.value, option.text()])).toEqual([
+        ['all', 'Any due date'],
+        ['overdue', 'Overdue'],
+        ['due_soon', 'Due within 7 days'],
+      ]);
+    });
+
+    it('shows the current choice and passes on a new one', async () => {
+      mountToolbar({ due: 'overdue' });
+      expect(dueSelect().element.value).toBe('overdue');
+
+      await dueSelect().setValue('due_soon');
+
+      expect(wrapper.emitted('due')).toEqual([['due_soon']]);
+    });
+  });
 });

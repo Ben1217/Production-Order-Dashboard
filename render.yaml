@@ -1,6 +1,6 @@
-# Render Blueprint for the API (backend/). In the Render dashboard choose
-# New > Blueprint and pick this repository. Render asks for every value marked
-# `sync: false`; nothing secret is stored in this file. See README > Deployment.
+# Render Blueprint for the API (backend/) and its PostgreSQL database. In the Render
+# dashboard choose New > Blueprint and pick this repository. Render asks for every value
+# marked `sync: false`; nothing secret is stored in this file. See README > Deployment.
 services:
   - type: web
     name: production-order-api
@@ -35,7 +35,22 @@ services:
       # login rate limit see each client's own IP.
       - key: TRUST_PROXY
         value: "1"
-      # The free plan has no persistent disk, so the database starts empty after every
-      # restart or redeploy; this refills it with the sample orders.
+      # Orders are kept in the PostgreSQL database below, so they survive restarts and
+      # redeploys (the free web service has no persistent disk for a SQLite file). Render
+      # fills in the database's internal connection string.
+      - key: DATABASE_URL
+        fromDatabase:
+          name: production-order-db
+          property: connectionString
+      # Adds the 9 sample orders only while the database has no orders, i.e. on the first
+      # start against a new database. Existing orders are never replaced.
       - key: SEED_ON_EMPTY
         value: "true"
+
+databases:
+  # Free plan: 1 GB, no backups, and it expires 30 days after creation; Render deletes it
+  # 14 days after that unless it is upgraded to a paid plan. See README > Deployment.
+  - name: production-order-db
+    plan: free
+    # The API's region (Render's default), so the API can use the internal connection string.
+    region: oregon

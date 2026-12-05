@@ -3,17 +3,21 @@ import { defineStore } from 'pinia';
 import * as ordersApi from '../api/ordersApi.js';
 import { DEFAULT_PAGE_SIZE } from '../constants/pagination.js';
 import { ORDER_STATUS_VALUES, findStatusOption } from '../constants/orderStatuses.js';
+import { DUE_FILTER_ALL } from '../constants/dueFilters.js';
+import { downloadFile } from '../utils/download.js';
 
 /** How long to wait after the last keystroke before searching. */
 export const SEARCH_DEBOUNCE_MS = 300;
 
 /** HTTP statuses meaning the order changed on the server since the list was loaded. */
-const STALE_ORDER_STATUSES = new Set([404, 409]);
+/** Replies meaning the order was deleted or closed elsewhere, so what is shown is out of date. */
+export const STALE_ORDER_STATUSES = new Set([404, 409]);
 
 function createDefaultFilters(pageSize = DEFAULT_PAGE_SIZE) {
   return {
     statuses: [],
     priority_tier: 'all',
+    due: DUE_FILTER_ALL,
     search: '',
     sortBy: 'priority_score',
     sortDir: 'desc',
@@ -46,6 +50,7 @@ function createEmptySummary() {
     filteredTotal: 0,
     activeCount: 0,
     overdueCount: 0,
+    dueSoonCount: 0,
     averagePriorityScore: 0,
     byStatus: {
       pending: 0,
@@ -54,6 +59,8 @@ function createEmptySummary() {
       completed: 0,
       cancelled: 0,
     },
+    attention: { count: 0, orders: [] },
+    production: { plannedUnits: 0, completedUnits: 0, remainingUnits: 0, completionPercent: 0, byWorkstation: [] },
   };
 }
 
@@ -72,6 +79,8 @@ export const useOrdersStore = defineStore('orders', () => {
   const filters = ref(createDefaultFilters());
   const loading = ref(false);
   const submitting = ref(false);
+  /** True while a CSV export is downloading. */
+  const exporting = ref(false);
   const updatingIds = ref([]);
   /** Why the order list could not be loaded; null when the last load succeeded. */
   const loadError = ref(null);
@@ -86,6 +95,7 @@ export const useOrdersStore = defineStore('orders', () => {
     () =>
       filters.value.statuses.length > 0 ||
       filters.value.priority_tier !== 'all' ||
+      filters.value.due !== DUE_FILTER_ALL ||
       filters.value.search.trim() !== '',
   );
 
@@ -176,6 +186,62 @@ export const useOrdersStore = defineStore('orders', () => {
     } finally {
       if (isCurrentSession(generation)) {
         submitting.value = false;
+      }
+    }
+  }
+
+  /**
+   * Saves changes to an order (edited fields and/or produced units), announces them and
+   * reloads the list. Failures are rethrown so the form can show them beside its fields.
+   *
+   * @param {number} id
+   * @param {object} changes the fields to change, as PATCH /api/orders/:id accepts them
+   * @param {{ describe?: (order: object) => string }} [options] wording for the announcement
+   * @returns {Promise<object | null>} the updated order, or null when the session ended before
+   *   the reply arrived.
+   */
+  async function saveOrder(id, changes, { describe = (order) => `Order ${order.order_number} updated.` } = {}) {
+    const generation = sessionGeneration;
+    try {
+      const updated = await ordersApi.updateOrder(id, changes);
+      if (!isCurrentSession(generation)) return null;
+      notice.value = describe(updated);
+      await loadOrders();
+      return updated;
+    } catch (err) {
+      if (!isCurrentSession(generation)) return null;
+      // The order changed elsewhere: show the list as it is now. The form that sent the
+      // change shows the error, so no page-level message is set.
+      if (STALE_ORDER_STATUSES.has(err.status)) {
+        await loadOrders();
+        if (!isCurrentSession(generation)) return null;
+      }
+      throw err;
+    }
+  }
+
+  /**
+   * Downloads every order matching the current filters and sort (all pages) as a CSV file.
+   * @returns {Promise<boolean>} whether the file was downloaded.
+   */
+  async function exportCsv() {
+    const generation = sessionGeneration;
+    exporting.value = true;
+    error.value = null;
+    try {
+      const { blob, filename } = await ordersApi.exportOrdersCsv(filters.value);
+      if (!isCurrentSession(generation)) return false;
+      downloadFile(blob, filename);
+      notice.value = `Downloaded ${filename}.`;
+      return true;
+    } catch (err) {
+      if (isCurrentSession(generation)) {
+        error.value = err.message || 'The orders could not be exported.';
+      }
+      return false;
+    } finally {
+      if (isCurrentSession(generation)) {
+        exporting.value = false;
       }
     }
   }
@@ -302,6 +368,7 @@ export const useOrdersStore = defineStore('orders', () => {
     filters.value = createDefaultFilters();
     loading.value = false;
     submitting.value = false;
+    exporting.value = false;
     updatingIds.value = [];
     loadError.value = null;
     error.value = null;
@@ -317,6 +384,7 @@ export const useOrdersStore = defineStore('orders', () => {
     filters,
     loading,
     submitting,
+    exporting,
     updatingIds,
     loadError,
     error,
@@ -325,6 +393,8 @@ export const useOrdersStore = defineStore('orders', () => {
     hasActiveFilters,
     loadOrders,
     addOrder,
+    saveOrder,
+    exportCsv,
     changeOrderStatus,
     removeOrder,
     setFilter,

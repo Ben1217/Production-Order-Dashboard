@@ -1,42 +1,55 @@
 import bcrypt from 'bcryptjs';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { createDatabase } from '../src/config/database.js';
 import { createUsersRepository } from '../src/repositories/users.repository.js';
 import { createAuthService } from '../src/services/auth.service.js';
 import { createTestAuthService } from './helpers/testApp.js';
+import { TEST_DIALECT, createTestDatabase } from './helpers/testDatabase.js';
 
-describe('auth service: startup account', () => {
+describe(`auth service: startup account (${TEST_DIALECT})`, () => {
   let db;
   let authService;
 
-  beforeEach(() => {
-    db = createDatabase(':memory:');
+  beforeEach(async () => {
+    db = await createTestDatabase();
     authService = createTestAuthService(db);
   });
 
-  function storedHash() {
-    return db.prepare('SELECT password_hash FROM users').get().password_hash;
+  afterEach(async () => {
+    await db.close();
+  });
+
+  async function storedHash() {
+    return (await db.get('SELECT password_hash FROM users')).password_hash;
   }
 
   it('creates the account and stores only a bcrypt hash of the password', async () => {
-    expect(authService.hasUsers()).toBe(false);
+    expect(await authService.hasUsers()).toBe(false);
 
     const result = await authService.ensureUser({ username: 'planner', password: 'first-password' });
 
     expect(result).toBe('created');
-    expect(authService.hasUsers()).toBe(true);
-    expect(storedHash()).toMatch(/^\$2[aby]\$\d{2}\$/);
-    expect(storedHash()).not.toContain('first-password');
+    expect(await authService.hasUsers()).toBe(true);
+    expect(await storedHash()).toMatch(/^\$2[aby]\$\d{2}\$/);
+    expect(await storedHash()).not.toContain('first-password');
+  });
+
+  it('finds the account whatever the letter case of the username', async () => {
+    await authService.ensureUser({ username: 'Planner', password: 'first-password' });
+
+    await expect(authService.login({ username: 'PLANNER', password: 'first-password' })).resolves.toMatchObject({
+      user: { username: 'Planner' },
+    });
+    expect(await authService.ensureUser({ username: 'planner', password: 'first-password' })).toBe('unchanged');
   });
 
   it('leaves the account alone when restarted with the same password', async () => {
     await authService.ensureUser({ username: 'planner', password: 'first-password' });
-    const hashBefore = storedHash();
+    const hashBefore = await storedHash();
 
     const result = await authService.ensureUser({ username: 'planner', password: 'first-password' });
 
     expect(result).toBe('unchanged');
-    expect(storedHash()).toBe(hashBefore);
+    expect(await storedHash()).toBe(hashBefore);
   });
 
   it('re-hashes the password when it changes, so only the new one works', async () => {
@@ -73,7 +86,7 @@ describe('auth service: unknown usernames', () => {
 
   it('prepares the stand-in hash up front, so even the first unknown username costs one comparison', async () => {
     const hashSpy = vi.spyOn(bcrypt, 'hash');
-    const authService = createTestAuthService(createDatabase(':memory:'));
+    const authService = createTestAuthService(await createTestDatabase());
 
     expect(hashSpy).toHaveBeenCalledTimes(1);
 

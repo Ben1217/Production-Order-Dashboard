@@ -1,6 +1,7 @@
 <script setup>
 import { computed, onBeforeUnmount, shallowRef, useId } from 'vue';
 import ConfirmDialog from './ConfirmDialog.vue';
+import ProgressBar from './ProgressBar.vue';
 import StatusBadge from './StatusBadge.vue';
 import StatusToggleButton from './StatusToggleButton.vue';
 import { UNRANKED_BAND, priorityBandLabel } from '../constants/priorityBands.js';
@@ -44,7 +45,7 @@ const props = defineProps({
   },
 });
 
-const emit = defineEmits(['transition-status', 'delete-order', 'sort-change', 'retry', 'reset-filters']);
+const emit = defineEmits(['transition-status', 'delete-order', 'sort-change', 'retry', 'reset-filters', 'open-order']);
 
 /** Placeholder rows shown while the first page loads. */
 const SKELETON_ROW_COUNT = 5;
@@ -301,7 +302,13 @@ onBeforeUnmount(() => {
             data-testid="order-row"
           >
             <td role="cell" class="cell-order">
-              <span class="order-number">{{ order.order_number }}</span>
+              <button
+                type="button"
+                class="order-number order-link"
+                :aria-label="`${order.order_number}: open details`"
+                data-testid="open-order"
+                @click="emit('open-order', order.id)"
+              >{{ order.order_number }}</button>
             </td>
             <td role="cell" class="cell-product">
               <div class="product-name">{{ order.product_name }}</div>
@@ -328,6 +335,13 @@ onBeforeUnmount(() => {
             <td role="cell" class="cell-qty num-col">
               <span class="cell-label" aria-hidden="true">Quantity</span>
               {{ order.quantity.toLocaleString('en-US') }}
+              <ProgressBar
+                class="qty-progress"
+                size="sm"
+                :completed="order.completed_quantity ?? 0"
+                :planned="order.quantity"
+                :label="`${order.order_number} production progress`"
+              />
             </td>
             <td role="cell" class="cell-priority">
               <span class="cell-label" aria-hidden="true">Priority</span>
@@ -586,6 +600,35 @@ onBeforeUnmount(() => {
   font-family: var(--font-mono);
   font-weight: 700;
   overflow-wrap: anywhere;
+}
+
+/* The order number opens the detail panel: a link look, with a 32px-tall hit area. */
+.order-link {
+  min-height: var(--control-height-sm);
+  padding: 0;
+  border: none;
+  background: none;
+  color: var(--color-action);
+  font-size: inherit;
+  text-align: left;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+
+.order-link:hover {
+  color: var(--color-action-hover);
+}
+
+.order-link:focus-visible {
+  outline: 2px solid var(--color-focus);
+  outline-offset: 2px;
+  border-radius: 2px;
+}
+
+.qty-progress {
+  margin-top: var(--space-1);
+  min-width: 6.5rem;
 }
 
 .product-name {

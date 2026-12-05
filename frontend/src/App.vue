@@ -1,9 +1,12 @@
 <script setup>
 import { nextTick, onBeforeUnmount, ref, watch } from 'vue';
 import { useAuthStore } from './stores/auth.js';
+import { useOrderDetailStore } from './stores/orderDetail.js';
 import { useOrdersStore } from './stores/orders.js';
+import DashboardInsights from './components/DashboardInsights.vue';
 import KpiSummary from './components/KpiSummary.vue';
 import LoginForm from './components/LoginForm.vue';
+import OrderDetailPanel from './components/OrderDetailPanel.vue';
 import OrderForm from './components/OrderForm.vue';
 import OrderTable from './components/OrderTable.vue';
 import OrderToolbar from './components/OrderToolbar.vue';
@@ -19,6 +22,7 @@ const NEW_ORDER_PANEL_ID = 'new-order-panel';
 const ORDERS_HEADING_ID = 'orders-heading';
 
 const store = useOrdersStore();
+const detail = useOrderDetailStore();
 const showCreateForm = ref(false);
 const orderFormRef = ref(null);
 const resultsRef = ref(null);
@@ -68,14 +72,30 @@ function prefersReducedMotion() {
   return window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
 }
 
-/** A summary card was chosen: filter the list by its statuses and make sure the list is in view. */
-function handleSummaryFilter(statuses) {
-  store.setStatuses(statuses);
+/** After a summary card filters the list, make sure the list is in view. */
+function bringResultsIntoView() {
   const results = resultsRef.value;
   // On a phone the list starts well below the cards; on a wide screen it is already visible.
   if (results && results.getBoundingClientRect().top > window.innerHeight * RESULTS_OFFSCREEN_RATIO) {
     results.scrollIntoView?.({ block: 'start', behavior: prefersReducedMotion() ? 'auto' : 'smooth' });
   }
+}
+
+/** A status card was chosen: filter the list by its statuses. */
+function handleSummaryFilter(statuses) {
+  store.setStatuses(statuses);
+  bringResultsIntoView();
+}
+
+/** An overdue or due-soon card was chosen: filter the list by due date. */
+function handleDueFilter(due) {
+  store.setFilter('due', due);
+  bringResultsIntoView();
+}
+
+/** Shows one order in the detail panel. Load failures are shown inside the panel. */
+function openOrder(id) {
+  detail.open(id);
 }
 
 let noticeTimer = null;
@@ -109,6 +129,7 @@ watch(
   (signedIn) => {
     showCreateForm.value = false;
     createError.value = null;
+    detail.close();
     store.reset();
     if (signedIn) {
       store.loadOrders();
@@ -181,7 +202,9 @@ onBeforeUnmount(() => {
     <KpiSummary
       :summary="store.summary"
       :selected-statuses="store.filters.statuses"
+      :selected-due="store.filters.due"
       @filter-statuses="handleSummaryFilter"
+      @filter-due="handleDueFilter"
     />
 
     <OrderForm
@@ -193,6 +216,8 @@ onBeforeUnmount(() => {
       @create="handleCreateOrder"
     />
 
+    <DashboardInsights :summary="store.summary" @open-order="openOrder" />
+
     <section ref="resultsRef" class="results" :aria-labelledby="ORDERS_HEADING_ID">
       <h2 :id="ORDERS_HEADING_ID" class="section-title">Production orders</h2>
 
@@ -201,9 +226,11 @@ onBeforeUnmount(() => {
         :statuses="store.filters.statuses"
         :status-counts="store.summary.byStatus"
         :priority-tier="store.filters.priority_tier"
+        :due="store.filters.due"
         @search="store.setSearch($event)"
         @statuses="store.setStatuses($event)"
         @priority-tier="store.setFilter('priority_tier', $event)"
+        @due="store.setFilter('due', $event)"
       />
 
       <div class="results-summary">
@@ -224,6 +251,24 @@ onBeforeUnmount(() => {
           @click="store.resetFilters()"
         >
           Reset filters
+        </button>
+        <!-- Exports every order that matches the search and filters, not only this page. -->
+        <button
+          type="button"
+          class="btn btn--sm btn--secondary results-export"
+          :disabled="store.exporting"
+          data-testid="export-csv"
+          @click="store.exportCsv()"
+        >
+          <svg class="btn__icon" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
+            <path
+              d="M10.75 2.75a.75.75 0 0 0-1.5 0v8.614L6.295 8.235a.75.75 0 1 0-1.09 1.03l4.25 4.5a.75.75 0 0 0 1.09 0l4.25-4.5a.75.75 0 0 0-1.09-1.03l-2.955 3.129V2.75z"
+            />
+            <path
+              d="M3.5 12.75a.75.75 0 0 0-1.5 0v2.5A2.75 2.75 0 0 0 4.75 18h10.5A2.75 2.75 0 0 0 18 15.25v-2.5a.75.75 0 0 0-1.5 0v2.5c0 .69-.56 1.25-1.25 1.25H4.75c-.69 0-1.25-.56-1.25-1.25v-2.5z"
+            />
+          </svg>
+          {{ store.exporting ? 'Exporting...' : 'Export CSV' }}
         </button>
         <PriorityScoreHelp class="results-help" />
       </div>
@@ -253,6 +298,7 @@ onBeforeUnmount(() => {
         @sort-change="store.setSort($event)"
         @retry="store.loadOrders()"
         @reset-filters="store.resetFilters()"
+        @open-order="openOrder"
       />
 
       <PaginationControls
@@ -265,6 +311,9 @@ onBeforeUnmount(() => {
         @page-size-change="store.setPageSize($event)"
       />
     </section>
+
+    <!-- A modal panel; it is shown only while an order is open. -->
+    <OrderDetailPanel v-if="detail.isOpen" />
 
     <!-- Messages sit at the bottom of the screen, so they are seen wherever the page is scrolled. -->
     <div class="toast-stack">
@@ -405,7 +454,8 @@ onBeforeUnmount(() => {
   font-variant-numeric: tabular-nums;
 }
 
-.results-help {
+/* The export button and the priority help sit together at the right end of the row. */
+.results-export {
   margin-left: auto;
 }
 

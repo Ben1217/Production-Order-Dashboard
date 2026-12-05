@@ -109,6 +109,20 @@ export function getPriorityBand(score, status) {
   return PRIORITY_BANDS.find(({ minScore }) => score >= minScore)?.band ?? 'low';
 }
 
+/** The points each factor contributes for an order that is still active. */
+function scoreFactors(order, daysUntilDue) {
+  return {
+    tier: TIER_WEIGHTS[order.priority_tier] ?? TIER_WEIGHTS.normal,
+    due_date: getDueDateUrgencyBonus(daysUntilDue),
+    quantity: getQuantityFactor(order.quantity),
+    status: getStatusModifier(order.status),
+  };
+}
+
+function sumFactors(points) {
+  return points.tier + points.due_date + points.quantity + points.status;
+}
+
 /**
  * Computes deterministic scheduling priority score (0..100) and urgency flags.
  */
@@ -126,12 +140,7 @@ export function calculatePriorityDetails(order, referenceDate = new Date()) {
     };
   }
 
-  const tierWeight = TIER_WEIGHTS[order.priority_tier] ?? TIER_WEIGHTS.normal;
-  const urgencyBonus = getDueDateUrgencyBonus(daysUntilDue);
-  const quantityFactor = getQuantityFactor(order.quantity);
-  const statusModifier = getStatusModifier(order.status);
-
-  const rawScore = tierWeight + urgencyBonus + quantityFactor + statusModifier;
+  const rawScore = sumFactors(scoreFactors(order, daysUntilDue));
   const priorityScore = Math.max(1, Math.min(100, Math.round(rawScore)));
 
   return {
@@ -139,5 +148,109 @@ export function calculatePriorityDetails(order, referenceDate = new Date()) {
     priority_band: getPriorityBand(priorityScore, order.status),
     days_until_due: daysUntilDue,
     is_overdue: isOverdue,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Explanation: the same factors as calculatePriorityDetails, in words.
+// ---------------------------------------------------------------------------
+
+const STATUS_WORDS = Object.freeze({
+  pending: 'Pending',
+  in_progress: 'In progress',
+  on_hold: 'On hold',
+  completed: 'Completed',
+  cancelled: 'Cancelled',
+});
+
+const numberFormat = new Intl.NumberFormat('en-US');
+
+function pluralDays(days) {
+  return `${days} ${days === 1 ? 'day' : 'days'}`;
+}
+
+function describeTier(tier, points) {
+  const name = tier ? tier[0].toUpperCase() + tier.slice(1) : 'Normal';
+  return `${name} tier adds ${points} points.`;
+}
+
+function describeDueDate(daysUntilDue, points) {
+  if (daysUntilDue < 0) {
+    const { basePoints, pointsPerDayLate, maxPoints } = OVERDUE_URGENCY;
+    return `Overdue by ${pluralDays(-daysUntilDue)}: ${basePoints} + ${pointsPerDayLate} per day late = ${points} points (at most ${maxPoints}).`;
+  }
+  if (daysUntilDue === 0) return `Due today adds ${points} points.`;
+  if (daysUntilDue === 1) return `Due tomorrow adds ${points} points.`;
+
+  const step = DUE_SOON_URGENCY_STEPS.find(({ withinDays }) => daysUntilDue <= withinDays);
+  if (!step) {
+    const lastWindow = DUE_SOON_URGENCY_STEPS.at(-1).withinDays;
+    return `Due in ${pluralDays(daysUntilDue)}: more than ${lastWindow} days away, so it adds no points.`;
+  }
+  return `Due in ${pluralDays(daysUntilDue)} (within ${pluralDays(step.withinDays)}) adds ${points} points.`;
+}
+
+function describeQuantity(quantity, points) {
+  const { maxPoints, scaleMaxQuantity } = QUANTITY_FACTOR;
+  const units = Number(quantity) === 1 ? '1 unit adds' : `${numberFormat.format(quantity)} units add`;
+  return `${units} ${points} points (log scale: 1 unit adds 0, ${numberFormat.format(scaleMaxQuantity)} units add ${maxPoints}).`;
+}
+
+function describeStatus(status, points) {
+  const name = STATUS_WORDS[status] ?? status;
+  if (points > 0) return `${name} adds ${points} points.`;
+  if (points < 0) return `${name} subtracts ${-points} points.`;
+  return `${name} adds no points.`;
+}
+
+/**
+ * Why an order has its priority score: the result of calculatePriorityDetails plus each
+ * factor's points and a sentence explaining them. `raw_score` is the sum of the factors;
+ * `note` explains when the score differs from it (kept within 1-100, or a finished order).
+ *
+ * @returns {ReturnType<typeof calculatePriorityDetails> & {
+ *   raw_score: number,
+ *   factors: { factor: 'tier' | 'due_date' | 'quantity' | 'status', label: string, points: number, explanation: string }[],
+ *   note: string | null,
+ * }}
+ */
+export function explainPriorityScore(order, referenceDate = new Date()) {
+  const details = calculatePriorityDetails(order, referenceDate);
+
+  if (isTerminalStatus(order.status)) {
+    const name = STATUS_WORDS[order.status] ?? order.status;
+    return {
+      ...details,
+      raw_score: 0,
+      factors: [],
+      note: `${name} orders are finished, so they are not scheduled and score 0.`,
+    };
+  }
+
+  const points = scoreFactors(order, details.days_until_due);
+  const rawScore = sumFactors(points);
+  return {
+    ...details,
+    raw_score: rawScore,
+    factors: [
+      { factor: 'tier', label: 'Priority tier', points: points.tier, explanation: describeTier(order.priority_tier, points.tier) },
+      {
+        factor: 'due_date',
+        label: 'Due date',
+        points: points.due_date,
+        explanation: describeDueDate(details.days_until_due, points.due_date),
+      },
+      {
+        factor: 'quantity',
+        label: 'Quantity',
+        points: points.quantity,
+        explanation: describeQuantity(order.quantity, points.quantity),
+      },
+      { factor: 'status', label: 'Status', points: points.status, explanation: describeStatus(order.status, points.status) },
+    ],
+    note:
+      rawScore === details.priority_score
+        ? null
+        : `The factors add up to ${rawScore}; scores are kept between 1 and 100, so it counts as ${details.priority_score}.`,
   };
 }

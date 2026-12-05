@@ -7,6 +7,7 @@ const SUMMARY = {
   filteredTotal: 1250,
   activeCount: 1180,
   overdueCount: 3,
+  dueSoonCount: 12,
   averagePriorityScore: 57,
   byStatus: { pending: 700, in_progress: 400, on_hold: 80, completed: 50, cancelled: 20 },
 };
@@ -52,15 +53,44 @@ describe('KpiSummary.vue', () => {
     expect(card('overdue').text()).toContain('Nothing is late');
   });
 
-  it('makes only the status cards clickable', () => {
+  it('makes the status and due-date cards clickable, but not the average', () => {
     mountSummary();
 
-    for (const key of ['active', 'in_progress', 'pending']) {
+    for (const key of ['active', 'in_progress', 'pending', 'overdue', 'due_soon']) {
       expect(card(key).element.tagName, key).toBe('BUTTON');
     }
-    for (const key of ['overdue', 'average']) {
-      expect(card(key).element.tagName, key).not.toBe('BUTTON');
-    }
+    expect(card('average').element.tagName).not.toBe('BUTTON');
+  });
+
+  it('counts the active orders due within the next 7 days', () => {
+    mountSummary();
+
+    expect(card('due_soon').text()).toContain('Due within 7 days');
+    expect(card('due_soon').text()).toContain('12');
+  });
+
+  it.each([
+    ['overdue', 'overdue'],
+    ['due_soon', 'due_soon'],
+  ])('asks for the %s orders when its card is chosen', async (key, due) => {
+    mountSummary();
+
+    await card(key).trigger('click');
+
+    expect(wrapper.emitted('filter-due')).toEqual([[due]]);
+    expect(wrapper.emitted('filter-statuses')).toBeUndefined();
+  });
+
+  it('marks the due-date card that matches the filter and clears it on a second click', async () => {
+    mountSummary({ selectedDue: 'overdue' });
+
+    expect(card('overdue').classes()).toContain('kpi-card--selected');
+    expect(card('overdue').text()).toContain('Show all orders');
+    expect(card('due_soon').classes()).not.toContain('kpi-card--selected');
+
+    await card('overdue').trigger('click');
+
+    expect(wrapper.emitted('filter-due')).toEqual([['all']]);
   });
 
   it.each([

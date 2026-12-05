@@ -5,25 +5,43 @@ import { DEFAULT_PRIORITY_TIER, PRIORITY_TIER_OPTIONS } from '../constants/prior
 import {
   ORDER_FORM_FIELDS,
   addDaysUtcIso,
+  buildOrderChanges,
   buildOrderPayload,
   isPastDueDate,
   mapServerErrorToFields,
   validateOrderForm,
 } from '../utils/orderForm.js';
 
+/**
+ * Creates a production order, or, given `order`, edits it: the fields start from the saved
+ * order and `save` carries only the fields that changed.
+ */
 const props = defineProps({
   submitting: {
     type: Boolean,
     default: false,
   },
-  /** The API error from the last create attempt; its messages are shown beside the fields. */
+  /** The API error from the last create or save attempt; its messages are shown beside the fields. */
   serverError: {
     type: Object,
     default: null,
   },
+  /** The order being edited; null to create a new one. */
+  order: {
+    type: Object,
+    default: null,
+  },
+  /** The level of the form's title (2 = h2), so it fits the outline of the page around it. */
+  headingLevel: {
+    type: Number,
+    default: 2,
+    validator: (level) => Number.isInteger(level) && level >= 2 && level <= 6,
+  },
 });
 
-const emit = defineEmits(['create']);
+const emit = defineEmits(['create', 'save', 'cancel']);
+
+const isEditing = computed(() => props.order !== null);
 
 const WORKSTATION_SUGGESTIONS = [
   'Line A - 5-Axis CNC',
@@ -38,6 +56,19 @@ const DEFAULT_QUANTITY = 50;
 const DEFAULT_LEAD_TIME_DAYS = 3;
 
 function createInitialForm() {
+  if (props.order) {
+    const { order } = props;
+    return {
+      order_number: order.order_number,
+      product_name: order.product_name,
+      sku: order.sku ?? '',
+      quantity: order.quantity,
+      workstation: order.workstation ?? '',
+      priority_tier: order.priority_tier,
+      due_date: order.due_date,
+      notes: order.notes ?? '',
+    };
+  }
   return {
     order_number: '',
     product_name: '',
@@ -116,19 +147,41 @@ function handleClear() {
 
 function handleSubmit() {
   formError.value = '';
-  fieldErrors.value = validateOrderForm(form);
+  // An edit cannot plan fewer units than have already been made.
+  const minQuantity = isEditing.value ? (props.order.completed_quantity ?? 0) : 0;
+  fieldErrors.value = validateOrderForm(form, { minQuantity });
   if (Object.keys(fieldErrors.value).length > 0) {
     focusFirstInvalidField();
     return;
   }
-  emit('create', buildOrderPayload(form));
+  if (!isEditing.value) {
+    emit('create', buildOrderPayload(form));
+    return;
+  }
+  const changes = buildOrderChanges(form, props.order);
+  if (Object.keys(changes).length === 0) {
+    formError.value = 'Nothing has changed yet.';
+    return;
+  }
+  emit('save', changes);
 }
+
+const headingText = computed(() =>
+  isEditing.value ? `Edit order ${props.order.order_number}` : 'New production order',
+);
+
+const submitLabel = computed(() => {
+  if (isEditing.value) return props.submitting ? 'Saving...' : 'Save changes';
+  return props.submitting ? 'Creating...' : 'Create order';
+});
 
 watch(
   () => props.serverError,
   (error) => {
     if (!error) return;
-    const mapped = mapServerErrorToFields(error);
+    const mapped = mapServerErrorToFields(error, {
+      fallbackMessage: isEditing.value ? 'The changes were not saved.' : undefined,
+    });
     fieldErrors.value = mapped.fieldErrors;
     formError.value = mapped.formError ?? '';
     focusFirstInvalidField();
@@ -141,8 +194,12 @@ defineExpose({ reset, focusFirstField });
 <template>
   <section class="order-form-card card" :aria-labelledby="headingId">
     <div class="order-form-card__header">
-      <h2 :id="headingId" class="section-title">New production order</h2>
-      <p>
+      <component :is="`h${headingLevel}`" :id="headingId" class="section-title">{{ headingText }}</component>
+      <p v-if="isEditing">
+        Change any field, then save. The order number stays the same. Required fields are marked
+        <span class="required-mark">*</span>.
+      </p>
+      <p v-else>
         Schedule a work order onto the shop-floor queue. Required fields are marked
         <span class="required-mark">*</span>.
       </p>
@@ -200,7 +257,7 @@ defineExpose({ reset, focusFirstField });
             </p>
           </div>
 
-          <div class="field">
+          <div v-if="!isEditing" class="field">
             <label :for="ids.order_number" class="field-label">Order number</label>
             <input
               :id="ids.order_number"
@@ -354,11 +411,20 @@ defineExpose({ reset, focusFirstField });
       </div>
 
       <div class="form-actions">
-        <button type="button" class="btn btn--secondary" :disabled="submitting" @click="handleClear">
+        <button
+          v-if="isEditing"
+          type="button"
+          class="btn btn--secondary"
+          :disabled="submitting"
+          @click="emit('cancel')"
+        >
+          Cancel
+        </button>
+        <button v-else type="button" class="btn btn--secondary" :disabled="submitting" @click="handleClear">
           Clear
         </button>
         <button type="submit" class="btn btn--primary" :disabled="submitting">
-          {{ submitting ? 'Creating...' : 'Create order' }}
+          {{ submitLabel }}
         </button>
       </div>
     </form>

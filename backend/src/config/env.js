@@ -54,6 +54,20 @@ function readCorsOrigins(env, problems) {
   }
 }
 
+/**
+ * PostgreSQL connection string. When set, orders are stored in PostgreSQL (production on
+ * Render); when unset or blank, in the SQLite file at DB_PATH (local development).
+ */
+function readDatabaseUrl(env, problems) {
+  const raw = (env.DATABASE_URL ?? '').trim();
+  if (raw === '') return null;
+  if (!/^postgres(ql)?:\/\/\S+$/.test(raw)) {
+    problems.push('DATABASE_URL must be a PostgreSQL connection string starting with postgres:// or postgresql://.');
+    return null;
+  }
+  return raw;
+}
+
 /** Number of reverse proxies to trust for the client IP; never `true`, which trusts any header. */
 function readTrustProxy(env, problems) {
   const raw = (env.TRUST_PROXY ?? '').trim();
@@ -126,7 +140,7 @@ function readBootstrapUser(env, isProduction, problems) {
 /**
  * @param {Record<string, string | undefined>} [env]
  * @returns {{
- *   port: number, dbPath: string, seedOnEmpty: boolean, corsOrigins: string[],
+ *   port: number, dbPath: string, databaseUrl: string | null, seedOnEmpty: boolean, corsOrigins: string[],
  *   trustProxy: number | false,
  *   auth: {
  *     jwtSecret: string, tokenTtlSeconds: number, bcryptRounds: number,
@@ -142,6 +156,7 @@ export function loadConfig(env = process.env) {
   const config = {
     port: readPort(env, problems),
     dbPath: env.DB_PATH || './data/production-orders.db',
+    databaseUrl: readDatabaseUrl(env, problems),
     seedOnEmpty: env.SEED_ON_EMPTY !== 'false',
     corsOrigins: readCorsOrigins(env, problems),
     trustProxy: readTrustProxy(env, problems),

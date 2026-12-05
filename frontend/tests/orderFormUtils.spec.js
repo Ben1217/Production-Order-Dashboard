@@ -1,11 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import {
   addDaysUtcIso,
+  buildOrderChanges,
   buildOrderPayload,
   isPastDueDate,
   isValidIsoDate,
   mapServerErrorToFields,
   validateOrderForm,
+  validateProducedQuantity,
 } from '../src/utils/orderForm.js';
 
 const NOW = new Date('2026-12-02T10:00:00.000Z');
@@ -178,5 +180,78 @@ describe('mapServerErrorToFields', () => {
     expect(
       mapServerErrorToFields({ code: 'NETWORK_ERROR', message: 'Unable to reach the server.' }),
     ).toEqual({ fieldErrors: {}, formError: 'Unable to reach the server.' });
+  });
+
+  it('uses the caller\'s fallback wording when the server sent no message', () => {
+    expect(mapServerErrorToFields({ code: 'HTTP_ERROR' }, { fallbackMessage: 'The changes were not saved.' })).toEqual({
+      fieldErrors: {},
+      formError: 'The changes were not saved.',
+    });
+  });
+
+  it('can map details for extra fields, such as the produced quantity', () => {
+    const error = {
+      code: 'VALIDATION_ERROR',
+      details: [{ path: 'completed_quantity', message: 'Produced quantity cannot exceed the planned quantity of 80.' }],
+    };
+
+    expect(mapServerErrorToFields(error, { fields: ['completed_quantity'] })).toEqual({
+      fieldErrors: { completed_quantity: 'Produced quantity cannot exceed the planned quantity of 80.' },
+      formError: null,
+    });
+  });
+});
+
+describe('editing an order', () => {
+  it('will not let the quantity drop below the units already produced', () => {
+    expect(validateOrderForm(validForm({ quantity: 29 }), { minQuantity: 30 })).toEqual({
+      quantity: 'Quantity cannot be less than the 30 units already produced.',
+    });
+    expect(validateOrderForm(validForm({ quantity: 30 }), { minQuantity: 30 })).toEqual({});
+  });
+
+  it('keeps the usual minimum of 1 when nothing has been produced', () => {
+    expect(validateOrderForm(validForm({ quantity: 0 }), { minQuantity: 0 })).toEqual({
+      quantity: 'Quantity must be at least 1.',
+    });
+  });
+
+  it('sends only the fields that changed, cleaned up like a new order', () => {
+    const original = {
+      product_name: 'Gear Hub',
+      sku: 'SKU-GEAR',
+      quantity: 10,
+      workstation: 'Assembly Bay 1',
+      priority_tier: 'normal',
+      due_date: '2026-12-10',
+      notes: '',
+    };
+
+    const changes = buildOrderChanges(
+      validForm({ product_name: ' Gear Hub ', sku: 'sku-gear', quantity: '12', notes: ' Use jig B ' }),
+      original,
+    );
+
+    expect(changes).toEqual({ quantity: 12, notes: 'Use jig B' });
+  });
+
+  it('finds no changes when nothing was edited', () => {
+    expect(buildOrderChanges(validForm(), { ...validForm(), order_number: 'PO-1' })).toEqual({});
+  });
+});
+
+describe('validateProducedQuantity', () => {
+  it.each([
+    ['', 'Enter the number of units produced so far.'],
+    [null, 'Enter the number of units produced so far.'],
+    [-1, 'Produced quantity cannot be negative.'],
+    [2.5, 'Produced quantity must be a whole number.'],
+    [81, 'Produced quantity cannot exceed the planned quantity of 80.'],
+  ])('rejects %j for an order of 80', (value, message) => {
+    expect(validateProducedQuantity(value, 80)).toBe(message);
+  });
+
+  it.each([0, 40, 80, '25'])('accepts %j for an order of 80', (value) => {
+    expect(validateProducedQuantity(value, 80)).toBeNull();
   });
 });

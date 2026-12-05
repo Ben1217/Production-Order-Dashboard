@@ -1,5 +1,4 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { createDatabase } from '../src/config/database.js';
 import {
   MAX_BULK_ORDERS,
   buildBulkOrders,
@@ -9,46 +8,70 @@ import {
 } from '../src/db/seed.js';
 import { ORDER_STATUSES } from '../src/domain/statusTransitions.js';
 import { PRIORITY_TIERS } from '../src/domain/priorityScore.js';
+import { TEST_DIALECT, createTestDatabase } from './helpers/testDatabase.js';
 
 const REFERENCE = new Date('2026-12-02T10:00:00.000Z');
 
-function countOrders(db) {
-  return Number(db.prepare('SELECT COUNT(*) AS count FROM production_orders').get().count);
+async function countOrders(db) {
+  return Number((await db.get('SELECT COUNT(*) AS count FROM production_orders')).count);
 }
 
-describe('seed', () => {
+describe(`seed (${TEST_DIALECT})`, () => {
   let db;
 
-  beforeEach(() => {
-    db = createDatabase(':memory:');
+  beforeEach(async () => {
+    db = await createTestDatabase();
   });
 
-  afterEach(() => {
-    db.close();
+  afterEach(async () => {
+    await db.close();
   });
 
   describe('seedOrders', () => {
-    it('inserts the sample orders into an empty database', () => {
-      const result = seedOrders(db, { referenceDate: REFERENCE });
+    it('inserts the sample orders into an empty database', async () => {
+      const result = await seedOrders(db, { referenceDate: REFERENCE });
 
       expect(result).toEqual({ inserted: buildSeedOrders(REFERENCE).length, skipped: false });
-      expect(countOrders(db)).toBe(result.inserted);
+      expect(await countOrders(db)).toBe(result.inserted);
     });
 
-    it('skips seeding when orders already exist', () => {
-      seedOrders(db, { referenceDate: REFERENCE });
+    it('skips seeding when orders already exist', async () => {
+      await seedOrders(db, { referenceDate: REFERENCE });
 
-      expect(seedOrders(db, { referenceDate: REFERENCE })).toEqual({ inserted: 0, skipped: true });
-      expect(countOrders(db)).toBe(buildSeedOrders(REFERENCE).length);
+      expect(await seedOrders(db, { referenceDate: REFERENCE })).toEqual({ inserted: 0, skipped: true });
+      expect(await countOrders(db)).toBe(buildSeedOrders(REFERENCE).length);
     });
 
-    it('replaces existing orders when reset is requested', () => {
-      seedOrders(db, { referenceDate: REFERENCE });
+    it('replaces existing orders when reset is requested', async () => {
+      await seedOrders(db, { referenceDate: REFERENCE });
 
-      const result = seedOrders(db, { reset: true, count: 40, referenceDate: REFERENCE });
+      const result = await seedOrders(db, { reset: true, count: 40, referenceDate: REFERENCE });
 
       expect(result).toEqual({ inserted: 40, skipped: false });
-      expect(countOrders(db)).toBe(40);
+      expect(await countOrders(db)).toBe(40);
+    });
+
+    it('gives every sample order a "created" history entry and believable progress', async () => {
+      await seedOrders(db, { referenceDate: REFERENCE });
+
+      const orders = await db.all('SELECT id, status, quantity, completed_quantity FROM production_orders ORDER BY id');
+      const history = await db.all("SELECT order_id, actor FROM order_activity WHERE event_type = 'created' ORDER BY order_id");
+      expect(history).toEqual(orders.map(({ id }) => ({ order_id: id, actor: 'system' })));
+      for (const order of orders) {
+        if (order.status === 'completed') expect(order.completed_quantity).toBe(order.quantity);
+        if (order.status === 'pending') expect(order.completed_quantity).toBe(0);
+        if (order.status === 'in_progress') {
+          expect(order.completed_quantity).toBeGreaterThan(0);
+          expect(order.completed_quantity).toBeLessThan(order.quantity);
+        }
+      }
+    });
+
+    it('inserts more orders than fit in one batch', async () => {
+      const result = await seedOrders(db, { count: 1234, referenceDate: REFERENCE });
+
+      expect(result).toEqual({ inserted: 1234, skipped: false });
+      expect(await countOrders(db)).toBe(1234);
     });
   });
 
